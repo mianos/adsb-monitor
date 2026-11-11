@@ -1,6 +1,6 @@
 #pragma once
 #include "Settings.h"
-#include "WebServer.h"
+#include "WifiWebServer.h"
 
 // mianesp's WebServer (GET /healthz, POST /reset, POST /set_hostname) plus
 //   POST /firmware   OTA: curl --data-binary @build/adsb-monitor.bin http://adsb.mianos.com/firmware
@@ -9,9 +9,9 @@
 //   GET/POST /config settings as JSON (plus "hostname"); POST applies any subset
 //   GET  /aircraft   the aircraft currently shown, nearest first
 //   POST /reboot     plain restart (mianesp's /reset also clears Wi-Fi)
-class WebApi : public WebServer {
+class WebApi : public WifiWebServer {
  public:
-  WebApi(WebContext* ctx, Settings& settings) : WebServer(ctx), settings_(settings) {}
+  WebApi(WifiWebContext* ctx, Settings& settings) : WifiWebServer(ctx), settings_(settings) {}
 
   esp_err_t start() override;
 

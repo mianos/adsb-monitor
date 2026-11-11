@@ -3,7 +3,7 @@ idf_component_register(SRCS "main.cpp" "Display.cpp" "Feed.cpp" "Ui.cpp" "WebApi
                        REQUIRES
                          nvsstoragemanager
                          wifimanager
-                         webserver
+                         webserver wifiwebserver
                          jsonwrapper
                          settingsbase
                          app_update

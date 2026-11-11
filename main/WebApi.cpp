@@ -237,7 +237,7 @@ esp_err_t WebApi::config_post_handler(httpd_req_t* req) {
     return sendJsonError(req, 400, error);
   }
 
-  if (hostnameChanged) self->webContext->wifiManager->configSetHostName(hostname);
+  if (hostnameChanged) static_cast<WifiWebContext*>(self->webContext)->wifiManager->configSetHostName(hostname);
 
   settings.loadFromJson(json);
   settings.save();

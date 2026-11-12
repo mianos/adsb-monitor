@@ -54,7 +54,7 @@ inline constexpr int8_t kLineLand[] = {
     1, 1,
 };
 
-inline constexpr int8_t kHashGap = 3;  // px of coast between hachures
+inline constexpr int8_t kHashGap = 4;  // px of coast between hachures
 inline constexpr int8_t kHashLen = 5;  // hachure length, landward
 
 inline constexpr uint16_t kLineDelta[] = {

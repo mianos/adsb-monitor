@@ -64,12 +64,15 @@ constexpr lv_opa_t kListOpa = LV_OPA_70;
 
 const lv_color_t kBg = lv_color_hex(0x000000);
 const lv_color_t kRing = lv_color_hex(0x1f4d2b);
-// Geography sits under the scope marks: dimmer than the rings, so a plane or a
-// trail always wins the eye.
-const lv_color_t kCoast = lv_color_hex(0x244a3a);
-// A shade under the coast, so the hachures read as engraving on the land rather
-// than as more coastline.
-const lv_color_t kCoastHash = lv_color_hex(0x1c3a2d);
+// The shoreline is the one piece of geography that has to carry the eye, so it
+// is the brightest green on the scope; the hachures under it fall away into the
+// dark, and the aircraft glyphs are brighter still.
+const lv_color_t kCoast = lv_color_hex(0x2c604a);
+// Hachure shades, light where a stroke leaves the shore and darker as it runs
+// inland, so the band fades out instead of ending on a hard edge — the way an
+// old chart darkens a slope the further it gets from the water.
+const lv_color_t kCoastHash[] = {lv_color_hex(0x24513d), lv_color_hex(0x1a3d2d),
+                                 lv_color_hex(0x122a1f)};
 const lv_color_t kRingText = lv_color_hex(0x3f8f55);
 const lv_color_t kText = lv_color_hex(0xe6e6e6);
 const lv_color_t kDim = lv_color_hex(0x8a8a8a);
@@ -736,11 +739,13 @@ void plotLine(int x0, int y0, int x1, int y1, uint16_t colour) {
 // speckled; underneath, the coast stays continuous and the marks read as one
 // engraved band.
 //
-// Three things keep them engraving rather than a printed comb: the base pixel
-// keeps the coast colour, so the shoreline never goes dashed at every stroke; the
-// gap and the length each wobble over a short fixed pattern, the way a hand
-// pushing a burin does; and the strokes are placed with a gap far tighter than a
-// printed comb would use, which is what makes the band read as tone.
+// Four things keep them engraving rather than a printed comb: each stroke is a
+// short ramp, light against the shore and dark at its point, so the band fades
+// into the sea-less interior instead of ending on an edge; the base pixel keeps
+// the coast colour, so the shoreline never goes dashed at every stroke; the gap
+// and the length each wobble over a short fixed pattern, the way a hand pushing a
+// burin does; and the strokes are placed with a gap tighter than a printed comb
+// would use, which is what makes the band read as tone.
 struct CoastStroke {
   int16_t x0, y0, x1, y1;
 };
@@ -749,7 +754,8 @@ CoastStroke s_strokes[kMaxStrokes];
 
 void drawCoast(int scale) {
   const uint16_t colour = lv_color_to_u16(kCoast);
-  const uint16_t hash = lv_color_to_u16(kCoastHash);
+  uint16_t shades[3];  // the hachure ramp, light at the shore to dark inland
+  for (int i = 0; i < 3; ++i) shades[i] = lv_color_to_u16(kCoastHash[i]);
   constexpr int8_t kGapWobble[] = {0, -1, 0, 1};
   // A shade longer than the table nominal, and uneven: at one pixel a stroke
   // still has to be visible, and a fringe of equal combs looks printed.
@@ -794,7 +800,14 @@ void drawCoast(int scale) {
     });
   });
   for (int s = 0; s < drawn; ++s) {
-    plotLine(s_strokes[s].x0, s_strokes[s].y0, s_strokes[s].x1, s_strokes[s].y1, hash);
+    const CoastStroke t = s_strokes[s];
+    walkPixels(t.x0, t.y0, t.x1, t.y1, [&](int x, int y) {
+      // Distance to the tip picks the shade: the point goes dark and the
+      // shoulder against the shore stays light, so the fringe thins into the
+      // background rather than stopping on a line of its own.
+      const int far = std::max(std::abs(x - t.x1), std::abs(y - t.y1));
+      s_bgPixels[y * kScope + x] = shades[far < 2 ? 2 : far < 4 ? 1 : 0];
+    });
   }
   walkCoast(scale, [&](int, int x, int y, int nx, int ny) { plotLine(x, y, nx, ny, colour); });
 }

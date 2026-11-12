@@ -77,10 +77,13 @@ bool coastApplies() {
 }
 
 void drawCoast(int scale) {
+  const uint16_t colour = lv_color_to_u16(kCoast);
+  uint16_t shades[3];   // light at the shore, mid, dark inland
+  for (int i = 0; i < 3; ++i) shades[i] = lv_color_to_u16(kCoastHash[i]);
   int drawn = 0, walked = 0;
   walkCoast(scale, [&](int line, int x, int y, int nx, int ny) {
     const float side = static_cast<float>(coast::kLineLand[line]);
-    const float seg = std::sqrt(static_cast<float>(sq(nx - x) + sq(ny - y)));
+    const float seg = std::sqrt(static_cast<float>((nx - x) * (nx - x) + (ny - y) * (ny - y)));
     const float ux = seg > 0.0f ? side * (ny - y) / seg : 0.0f;   // landward
     const float uy = seg > 0.0f ? -side * (nx - x) / seg : 0.0f;
     bool head = true;                        // the previous segment's last pixel
@@ -91,7 +94,17 @@ void drawCoast(int scale) {
       s_strokes[drawn++] = stroke_from(px, py, ux, uy);   // round, then lengthen
     });
   });
-  for (int s = 0; s < drawn; ++s) plotLine(s_strokes[s], hash);   // strokes under
+  // Strokes first, the coast last: a hachure can then never eat the shoreline.
+  for (int s = 0; s < drawn; ++s) {
+    const CoastStroke t = s_strokes[s];
+    walkPixels(t.x0, t.y0, t.x1, t.y1, [&](int x, int y) {
+      // Distance to the tip picks the shade: dark at the point, light at the
+      // shoulder against the shore, so the band fades inland instead of
+      // ending on a hard line of its own.
+      const int far = std::max(std::abs(x - t.x1), std::abs(y - t.y1));
+      s_bgPixels[y * kScope + x] = shades[far < 2 ? 2 : far < 4 ? 1 : 0];
+    });
+  }
   walkCoast(scale, [&](int, int x, int y, int nx, int ny) { plotLine(x, y, nx, ny, colour); });
 }
 ```
@@ -99,7 +112,8 @@ void drawCoast(int scale) {
 `plotLine` is a Bresenham into the RGB565 buffer. There is no clipping, because
 the generator already cut at the 150 px radius; no projection, because the
 points are pixels already; and no allocation — the stroke list is a fixed array
-of 1,024, about three times the worst range (320 strokes at 25 nm).
+of 1,024, about three times the worst range (320 strokes at 25 nm). The ramp itself is
+one array of three `uint16_t`, so it costs no per-stroke state.
 
 The one thing that is easy to miss: today `updateScope()` decides the background
 is stale only when `viewNm()` changes. A location change at the same range, or
@@ -133,16 +147,30 @@ hachure — on a range change or a settings toggle. Never per frame.
 
 ## Hachures
 
-The land side of the coast is hatched, old-chart style: a stroke every 3 px of
-coastline, 5 px long, perpendicular to it, pointing inland, in a shade under the
-coast line (`kCoastHash`, `0x1c3a2d`).
+The land side of the coast is hatched, old-chart style: a stroke every 4 px of
+coastline, 5 px long, perpendicular to it, pointing inland, in a ramp that is
+light at the shore and dark at the point (`kCoastHash`, `0x24513d`, `0x1a3d2d`,
+`0x122a1f`). The shoreline is drawn brighter than any of them (`kCoast`,
+`0x2c604a`), so the coast is the brightest line on the map and the hatching is
+tone beside it.
 
-The strokes are dense on purpose — at 10 nm that is 1,282 hachure pixels on 780
-of coast, so the band reads as a tone rather than as a printed comb. Both the gap
-and the length wobble over a short fixed repeating pattern (the gap by ±1 px, the
-length by +0–2) so the rhythm is uneven the way a hand pushing a burin is, and
-each stroke starts one pixel past its base so the shoreline keeps the coast
-colour and never goes dashed.
+The stroke density is a deliberate compromise. At 3 px the band read as a solid
+yellow-brown smear at 10 nm and swallowed the shore; at 4 px it reads as a fringe
+again and the coast keeps its own weight, while the strokes stay far denser than a
+printed comb. At 10 nm that is 223 strokes, 1,129 hachure pixels on 899 px of
+coast: 96% of coast pixels have hachure within 2 px and all of them within 4. Both
+the gap and the length wobble over a short fixed repeating pattern (the gap by
+±1 px, the length by +0–2) so the rhythm is uneven the way a hand pushing a burin
+is, and each stroke starts one pixel past its base so the shoreline keeps the
+coast colour and never goes dashed.
+
+The ramp is what stops the fringe ending on a line of its own. Each stroke pixel's
+shade comes from its Chebyshev distance to the stroke's point: the last two pixels
+go dark, the two behind them mid, the shoulder against the shore light. The band
+therefore fades inland from light through mid to dark while the shore stays
+bright, instead of being one flat colour that a hard dark edge closes off. On the
+near-vertical coast the strokes run west, so a 5–7 px stroke is one light pixel, two
+mid and the rest dark — dark outnumbering light is structural there, not a bug.
 
 They are collected during the walk and the coast is plotted over them afterwards.
 Drawing each stroke where it is found punches a hole in the shoreline wherever a
@@ -228,11 +256,11 @@ and starts to look angular.
   pixel for pixel, and a ray cast through the OSM extract at each hachure tip
   says whether the tip is on land.
 - Check the hachures against the screenshot statistics, since the fringe is
-  judged in counts rather than by eye: the hachure colour must stay at
-  `(24, 56, 41)` and the coast at `(32, 72, 57)`; no coast pixel may be left
-  wearing the hachure colour (0 lost, 0 isolated); and at 10 nm there should be
-  roughly 300 strokes reaching 5–7 px, so that every one of the ~780 coast
-  pixels has hachure within 3 px.
+  judged in counts rather than by eye: the hachure ramp must stay at
+  `(36, 81, 61)`, `(26, 61, 45)` and `(18, 42, 31)` and the coast at
+  `(44, 96, 74)`; no coast pixel may be left wearing a hachure shade (0 lost,
+  0 isolated); and at 10 nm there should be roughly 220 strokes reaching 5–7 px,
+  so that every one of the ~900 coast pixels has hachure within 4 px.
 
 ## Limits and risks
 

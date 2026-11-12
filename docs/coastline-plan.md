@@ -152,7 +152,7 @@ coastline, 5 px long, perpendicular to it, pointing inland, in a ramp that is
 light at the shore and dark at the point (`kCoastHash`, `0x24513d`, `0x1a3d2d`,
 `0x122a1f`). The shoreline is drawn brighter than any of them (`kCoast`,
 `0x2c604a`), so the coast is the brightest line on the map and the hatching is
-tone beside it.
+tone beside it. The four greys were judged on the panel at screen brightness 100.
 
 The stroke density is a deliberate compromise. At 3 px the band read as a solid
 yellow-brown smear at 10 nm and swallowed the shore; at 4 px it reads as a fringe

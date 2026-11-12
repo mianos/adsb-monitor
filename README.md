@@ -118,6 +118,7 @@ spacing and +0–2 px of length so the band is uneven. Each stroke is a ramp —
 where it leaves the shore, dark at its point — so the fringe thins into the
 interior instead of ending on a hard edge, and the hatching as a whole sits a step
 below the shoreline so the coast itself reads as the brightest line on the map.
+The four greys were judged on the panel at screen brightness 100.
 They are not stored: they are derived while the line is drawn, from the same pixel
 walk, and then laid under the shoreline so the coast itself stays continuous. The
 tables therefore carry only one byte per line (`kLineLand`) saying which side the

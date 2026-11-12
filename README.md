@@ -112,12 +112,17 @@ from them — no projection, no clipping, no trigonometry:
 
 ![The radar at 10 nm with the coastline](docs/screenshot-coast.png)
 
-The land side of the coast is hatched, the way an old chart shades a shore: short
-strokes every 4 pixels of coastline, 5 pixels long, pointing inland, at ±1 px of
-spacing and +0–2 px of length so the band is uneven. Each stroke is a ramp — light
-where it leaves the shore, dark at its point — so the fringe thins into the
-interior instead of ending on a hard edge, and the hatching as a whole sits a step
-below the shoreline so the coast itself reads as the brightest line on the map.
+The land side of the coast is shaded with two lines running parallel to the shore,
+2 and 4 pixels inland, the shoreline itself making the third. Each parallel is a
+step darker outward so the band thins into the interior instead of ending on a hard
+edge, and the whole lot sits well below the shoreline so the coast itself reads as
+the brightest line on the map. The shades are deliberately dim — the brightest of
+them is only as dark as the old hatched band used to bottom out at — because three
+continuous lines beside a bright shore read as clutter unless their own weight is
+low. Each parallel is placed by offsetting every coast segment along its landward
+normal, so it follows the shore's own bends instead of combing across them, and the
+parallels are laid down furthest-first so the shoreline can never be punched
+through.
 The four greys were judged on the panel at screen brightness 100.
 They are not stored: they are derived while the line is drawn, from the same pixel
 walk, and then laid under the shoreline so the coast itself stays continuous. The
@@ -135,9 +140,10 @@ ranges:
 ```
 
 Each run writes the header and a preview PNG per range into `docs/`, so the
-result can be looked at before it is flashed. `--hash-gap` sets how far apart the
-strokes fall and `--hash-len` how far inland they reach — the defaults read as an
-engraved band, a wider gap combs it, 0 turns it off — and `--land-side right`
+result can be looked at before it is flashed. `--line-spacing` sets the gap between
+the parallels and `--line-count` how many of them there are — the defaults read as a
+faint graded band, a larger spacing spreads it, 0 lines turns the shading off — and
+`--land-side right`
 flips it for a source that stores coast with the land on the other side. If the
 location in the settings is not the one the data was cut for, the coastline is
 not drawn at all rather than drawn in the wrong place. `--tol-px` trades detail

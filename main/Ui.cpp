@@ -65,14 +65,17 @@ constexpr lv_opa_t kListOpa = LV_OPA_70;
 const lv_color_t kBg = lv_color_hex(0x000000);
 const lv_color_t kRing = lv_color_hex(0x1f4d2b);
 // The shoreline is the one piece of geography that has to carry the eye, so it
-// is the brightest green on the scope; the hachures under it fall away into the
+// is the brightest green on the scope; the shading under it falls away into the
 // dark, and the aircraft glyphs are brighter still.
 const lv_color_t kCoast = lv_color_hex(0x2c604a);
-// Hachure shades, light where a stroke leaves the shore and darker as it runs
-// inland, so the band fades out instead of ending on a hard edge — the way an
-// old chart darkens a slope the further it gets from the water.
-const lv_color_t kCoastHash[] = {lv_color_hex(0x24513d), lv_color_hex(0x1a3d2d),
-                                 lv_color_hex(0x122a1f)};
+// Inland shades, one per parallel, stepping darker outward so the band fades
+// instead of ending on a hard edge. Deliberately dim: three continuous lines
+// next to a bright shore read as clutter unless their own weight is low, so the
+// brightest of them is only as dark as the whole band used to bottom out at
+// (each level is roughly half its former value). The steps are still ~10 units
+// of green apart, which keeps them separable on the panel and offline.
+const lv_color_t kCoastHash[] = {lv_color_hex(0x122a1f), lv_color_hex(0x0c1c15),
+                                 lv_color_hex(0x07110c)};
 const lv_color_t kRingText = lv_color_hex(0x3f8f55);
 const lv_color_t kText = lv_color_hex(0xe6e6e6);
 const lv_color_t kDim = lv_color_hex(0x8a8a8a);
@@ -729,84 +732,41 @@ void plotLine(int x0, int y0, int x1, int y1, uint16_t colour) {
 // The coastline for one range, already simplified to this scale and clipped to
 // the window by tools/coastgen.py: a start point per line, then int8 steps.
 //
-// Old-map hachures are derived here rather than baked, at one square root and
-// one rounding per segment: every kHashGap pixels of coast, a kHashLen stroke
-// pointing at the land, which kLineLand says is on the left of the stored order.
+// The land shading is old-map contour hatching, derived here rather than baked:
+// kLineCount lines run parallel to the shore, set back kLineSpacing pixels
+// further than each other, and each is a shade darker than the one outside it,
+// so tone falls away inland instead of stopping on an edge. Which of their two
+// sides the land is on comes from kLineLand, the left of the stored order.
 //
-// The strokes are collected first and the shoreline is laid over them last. On a
-// jagged stretch a stroke from one bay ends up crossing the shore of the next,
-// so drawing it in place would punch holes in the coast and leave the fringe
-// speckled; underneath, the coast stays continuous and the marks read as one
-// engraved band.
+// The parallels are laid on their own and the shoreline is drawn over them last.
+// On a jagged stretch a line set back from one bay runs across the shore of the
+// next, so drawing it in place would punch holes in the coast and leave the band
+// speckled; underneath, the coast stays continuous and unbroken.
 //
-// Four things keep them engraving rather than a printed comb: each stroke is a
-// short ramp, light against the shore and dark at its point, so the band fades
-// into the sea-less interior instead of ending on an edge; the base pixel keeps
-// the coast colour, so the shoreline never goes dashed at every stroke; the gap
-// and the length each wobble over a short fixed pattern, the way a hand pushing a
-// burin does; and the strokes are placed with a gap tighter than a printed comb
-// would use, which is what makes the band read as tone.
-struct CoastStroke {
-  int16_t x0, y0, x1, y1;
-};
-constexpr int kMaxStrokes = 1024;  // three times the worst range, so it never binds
-CoastStroke s_strokes[kMaxStrokes];
-
+// Farthest line first: at a pinch — a creek narrower than the band, a headland
+// doubling back — the offset lines overlap, and painting inward like this lets
+// the darker, deeper line win, which is what keeps the shading ordered rather
+// than letting a light line land on top of a dark one.
 void drawCoast(int scale) {
   const uint16_t colour = lv_color_to_u16(kCoast);
-  uint16_t shades[3];  // the hachure ramp, light at the shore to dark inland
-  for (int i = 0; i < 3; ++i) shades[i] = lv_color_to_u16(kCoastHash[i]);
-  constexpr int8_t kGapWobble[] = {0, -1, 0, 1};
-  // A shade longer than the table nominal, and uneven: at one pixel a stroke
-  // still has to be visible, and a fringe of equal combs looks printed.
-  constexpr int8_t kLenWobble[] = {1, 0, 1, 2, 1, 0};
-  int drawn = 0;   // indexes the wobble patterns; carried across lines
-  int walked = 0;  // pixels since the last hachure, likewise
-  walkCoast(scale, [&](int i, int x, int y, int nx, int ny) {
-    const int dx = nx - x, dy = ny - y;
-    const float seg = std::sqrt(static_cast<float>(dx * dx + dy * dy));
-    const float side = static_cast<float>(coast::kLineLand[i]);
-    // Landward normal, one pixel long. y runs down the scope, so the left of
-    // the walk — where the land is — is (dy, -dx).
-    const float ux = seg > 0.0f ? side * dy / seg : 0.0f;
-    const float uy = seg > 0.0f ? -side * dx / seg : 0.0f;
-    bool head = true;  // the pixel the previous segment ended on
-    walkPixels(x, y, nx, ny, [&](int px, int py) {
-      if (head) {  // do not count a vertex twice
-        head = false;
-        return;
-      }
-      if (++walked < coast::kHashGap + kGapWobble[drawn & 3]) return;
-      walked = 0;
-      if (drawn >= kMaxStrokes) return;
-      // Round the stroke once, then take up whatever the rounding lost on the
-      // dominant axis. Rounding pixel by pixel, or each axis on its own,
-      // shortens a diagonal normal until the stroke is a stray speck.
-      const int length = coast::kHashLen + kLenWobble[drawn % 6];
-      ++drawn;
-      const float fx = length * ux, fy = length * uy;
-      int tx = px + static_cast<int>(lroundf(fx));
-      int ty = py + static_cast<int>(lroundf(fy));
-      const int span = std::max(std::abs(tx - px), std::abs(ty - py));
-      if (span < length) {
-        const int shortfall = length - span;
-        if (std::abs(fx) >= std::abs(fy)) tx += fx < 0 ? -shortfall : shortfall;
-        else ty += fy < 0 ? -shortfall : shortfall;
-      }
-      // Start at the pixel past the base, so the coast keeps its own colour.
-      s_strokes[drawn - 1] = {static_cast<int16_t>(px + (tx > px) - (tx < px)),
-                              static_cast<int16_t>(py + (ty > py) - (ty < py)),
-                              static_cast<int16_t>(tx), static_cast<int16_t>(ty)};
-    });
-  });
-  for (int s = 0; s < drawn; ++s) {
-    const CoastStroke t = s_strokes[s];
-    walkPixels(t.x0, t.y0, t.x1, t.y1, [&](int x, int y) {
-      // Distance to the tip picks the shade: the point goes dark and the
-      // shoulder against the shore stays light, so the fringe thins into the
-      // background rather than stopping on a line of its own.
-      const int far = std::max(std::abs(x - t.x1), std::abs(y - t.y1));
-      s_bgPixels[y * kScope + x] = shades[far < 2 ? 2 : far < 4 ? 1 : 0];
+  static_assert(coast::kLineCount == 3, "kCoastHash needs one shade per parallel");
+  uint16_t shades[coast::kLineCount];  // inland ramp, one shade per parallel, lightest first
+  for (int i = 0; i < coast::kLineCount; ++i) shades[i] = lv_color_to_u16(kCoastHash[i]);
+  for (int l = coast::kLineCount - 1; l >= 0; --l) {
+    const float off = static_cast<float>(coast::kLineSpacing * (l + 1));
+    walkCoast(scale, [&](int i, int x, int y, int nx, int ny) {
+      const int dx = nx - x, dy = ny - y;
+      const float seg = std::sqrt(static_cast<float>(dx * dx + dy * dy));
+      if (seg <= 0.0f) return;
+      const float side = static_cast<float>(coast::kLineLand[i]);
+      // Landward normal, one pixel long. y runs down the scope, so the left of
+      // the walk — where the land is — is (dy, -dx).
+      const float ux = side * dy / seg, uy = -side * dx / seg;
+      // Round once per segment rather than per pixel: the parallels only have
+      // to follow the shore, and a per-pixel normal makes a diagonal crawl.
+      const int ox = static_cast<int>(lroundf(off * ux));
+      const int oy = static_cast<int>(lroundf(off * uy));
+      plotLine(x + ox, y + oy, nx + ox, ny + oy, shades[l]);
     });
   }
   walkCoast(scale, [&](int, int x, int y, int nx, int ny) { plotLine(x, y, nx, ny, colour); });

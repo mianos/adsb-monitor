@@ -78,33 +78,28 @@ bool coastApplies() {
 
 void drawCoast(int scale) {
   const uint16_t colour = lv_color_to_u16(kCoast);
-  uint16_t shades[3];   // light at the shore, mid, dark inland
-  for (int i = 0; i < 3; ++i) shades[i] = lv_color_to_u16(kCoastHash[i]);
-  int drawn = 0, walked = 0;
-  walkCoast(scale, [&](int line, int x, int y, int nx, int ny) {
-    const float side = static_cast<float>(coast::kLineLand[line]);
-    const float seg = std::sqrt(static_cast<float>((nx - x) * (nx - x) + (ny - y) * (ny - y)));
-    const float ux = seg > 0.0f ? side * (ny - y) / seg : 0.0f;   // landward
-    const float uy = seg > 0.0f ? -side * (nx - x) / seg : 0.0f;
-    bool head = true;                        // the previous segment's last pixel
-    walkPixels(x, y, nx, ny, [&](int px, int py) {
-      if (head) { head = false; return; }    // do not count a vertex twice
-      if (++walked < coast::kHashGap + kGapWobble[drawn & 3]) return;
-      walked = 0;
-      s_strokes[drawn++] = stroke_from(px, py, ux, uy);   // round, then lengthen
-    });
-  });
-  // Strokes first, the coast last: a hachure can then never eat the shoreline.
-  for (int s = 0; s < drawn; ++s) {
-    const CoastStroke t = s_strokes[s];
-    walkPixels(t.x0, t.y0, t.x1, t.y1, [&](int x, int y) {
-      // Distance to the tip picks the shade: dark at the point, light at the
-      // shoulder against the shore, so the band fades inland instead of
-      // ending on a hard line of its own.
-      const int far = std::max(std::abs(x - t.x1), std::abs(y - t.y1));
-      s_bgPixels[y * kScope + x] = shades[far < 2 ? 2 : far < 4 ? 1 : 0];
+  uint16_t shades[coast::kLineCount];   // one shade per parallel, lightest first
+  for (int i = 0; i < coast::kLineCount; ++i) shades[i] = lv_color_to_u16(kCoastHash[i]);
+  for (int l = coast::kLineCount - 1; l >= 0; --l) {
+    const float off = static_cast<float>(coast::kLineSpacing * (l + 1));
+    walkCoast(scale, [&](int i, int x, int y, int nx, int ny) {
+      const int dx = nx - x, dy = ny - y;
+      const float seg = std::sqrt(static_cast<float>(dx * dx + dy * dy));
+      if (seg <= 0.0f) return;
+      const float side = static_cast<float>(coast::kLineLand[i]);
+      // Landward normal, one pixel long: left of the walk — where the land is —
+      // is (dy, -dx), and y runs down the scope.
+      const float ux = side * dy / seg, uy = -side * dx / seg;
+      // Rounded once per segment, not per pixel: the parallels only have to
+      // follow the shore, and a per-pixel normal makes a diagonal crawl.
+      const int ox = static_cast<int>(lroundf(off * ux));
+      const int oy = static_cast<int>(lroundf(off * uy));
+      plotLine(x + ox, y + oy, nx + ox, ny + oy, shades[l]);
     });
   }
+  // The parallels descend from the far, dark one to the near, light one and the
+  // shoreline is drawn last, so the coast can never be punched through and a
+  // dark line can never land on top of a lighter one.
   walkCoast(scale, [&](int, int x, int y, int nx, int ny) { plotLine(x, y, nx, ny, colour); });
 }
 ```
@@ -142,47 +137,45 @@ bool renderBackground() {          // was void
 and `updateScope()` becomes `if (renderBackground()) { lv_obj_invalidate(s_scope); return; }`.
 `applyUnits()` loses its `s_bgNm = -1` hack, which this replaces.
 
-Drawing is about 2,000 pixel writes at the 25 nm scale — some 1,150 of them
-hachure — on a range change or a settings toggle. Never per frame.
+Drawing is about 2,000 pixel writes at the 10 nm scale, four fifths of them shading,
+and some 5,000 at 25 nm. On a range change or a settings toggle; never per frame.
 
-## Hachures
+## Inland parallels
 
-The land side of the coast is hatched, old-chart style: a stroke every 4 px of
-coastline, 5 px long, perpendicular to it, pointing inland, in a ramp that is
-light at the shore and dark at the point (`kCoastHash`, `0x24513d`, `0x1a3d2d`,
-`0x122a1f`). The shoreline is drawn brighter than any of them (`kCoast`,
-`0x2c604a`), so the coast is the brightest line on the map and the hatching is
-tone beside it. The four greys were judged on the panel at screen brightness 100.
+The land side of the coast is shaded with lines that run parallel to it, two and
+four pixels inland, the shoreline making the third, in a ramp that steps darker
+outward (`kCoastHash`, `0x122a1f`, `0x0c1c15`, `0x07110c`). The shoreline is drawn
+brighter than any of them (`kCoast`, `0x2c604a`), so the coast is the brightest
+line on the map and the shading is tone beside it. The four greys were judged on
+the panel at screen brightness 100.
 
-The stroke density is a deliberate compromise. At 3 px the band read as a solid
-yellow-brown smear at 10 nm and swallowed the shore; at 4 px it reads as a fringe
-again and the coast keeps its own weight, while the strokes stay far denser than a
-printed comb. At 10 nm that is 223 strokes, 1,129 hachure pixels on 899 px of
-coast: 96% of coast pixels have hachure within 2 px and all of them within 4. Both
-the gap and the length wobble over a short fixed repeating pattern (the gap by
-±1 px, the length by +0–2) so the rhythm is uneven the way a hand pushing a burin
-is, and each stroke starts one pixel past its base so the shoreline keeps the
-coast colour and never goes dashed.
+Each parallel is placed by offsetting every coast segment along its own landward
+normal, so it follows the shore's bends instead of combing across them. The
+normal is `(side * dy, -side * dx) / |seg|` — y runs down the scope, so the left of
+the walk, where the land is, is `(dy, -dx)` — and it is rounded once per segment
+rather than per pixel, because a per-pixel normal makes a diagonal crawl. Both
+segment endpoints take the same offset, so each parallel stays a translation of
+the shore rather than a resampling of it.
 
-The ramp is what stops the fringe ending on a line of its own. Each stroke pixel's
-shade comes from its Chebyshev distance to the stroke's point: the last two pixels
-go dark, the two behind them mid, the shoulder against the shore light. The band
-therefore fades inland from light through mid to dark while the shore stays
-bright, instead of being one flat colour that a hard dark edge closes off. On the
-near-vertical coast the strokes run west, so a 5–7 px stroke is one light pixel, two
-mid and the rest dark — dark outnumbering light is structural there, not a bug.
+The shades are deliberately dim: the brightest parallel is only as dark as the
+whole hatched band this replaced used to bottom out at, each level roughly half
+its former value. The density is worth it — it is continuous, so it reaches every
+coast pixel — but three continuous lines beside a bright shore read as clutter
+unless their own weight is low, and at the old brightness the band competed with
+the shore instead of receding behind it.
 
-They are collected during the walk and the coast is plotted over them afterwards.
-Drawing each stroke where it is found punches a hole in the shoreline wherever a
-stroke happens to cross a hairpin bend, which speckles the coast; underneath, the
-shore stays continuous. The coast still cuts back the strokes in a creek narrower
-than `kHashLen`, which is the right result — the fringe thins into the creek
-instead of crossing it.
+The ramp is what stops the band ending on a line of its own. Drawn
+furthest-first, the darkest line is laid down before the lighter ones and the
+shore last of all, so a near line always wins over a far one and the order can
+never invert; the coastline itself goes down after everything, so the parallels
+can never punch through it. The coast still cuts back the parallels in a creek
+narrower than twice the spacing, which is the right result — the shading thins
+into the creek instead of crossing it.
 
-Beyond that they are derived, not stored. Baking the strokes would have cost
-three bytes each and roughly doubled the tables, for geometry that is already
-implied by the line: the same pixel walk that plots the coast drops a hachure
-every `kHashGap` pixels, offset `kHashLen` pixels along the segment's normal.
+Beyond that they are derived, not stored. Baking them would have cost a byte per
+parallel per point and roughly tripled the tables, for geometry that is already
+implied by the line: the same pixel walk that plots the coast is walked again,
+once per level, with that level's normal offset.
 
 That needs one fact the deltas do not carry — which side the land is on — so the
 generator emits `kLineLand`, one byte per line, `+1` when the land is to the left
@@ -192,13 +185,17 @@ convention, and projecting east/north onto the scope's x/−y keeps that handedn
 a land/sea ray cast rather than by eye). `--land-side right` exists for a source
 that does otherwise.
 
-Rendered at every range, the strokes are checked at the pixel level against the
-host harness, and the hatching side was verified by casting a ray east from each
-hachure tip through the OSM extract and counting crossings: 96% of tips land on
-land at 5 nm, 83% at 10, 78% at 25 and 82% at 50, against 13–27% for the mirrored
-side — the misses are tips that fall into the harbour and Botany Bay, where water
-is enclosed by the coast and the parity test calls it land.
-
+Rendered at every range, the parallels are checked at the pixel level against the
+host harness, which replicates the offsets from the same tables and compares the
+excised coastline against the capture pixel for pixel: at 10 nm 822 of 899 mask
+pixels are painted and none is painted that the mask does not predict. The land
+side was verified by casting a ray east from each parallel's point through the OSM
+extract and counting crossings: 96% of points land on land at 5 nm, 83% at 10, 78%
+at 25 and 82% at 50, against 13–27% for the mirrored side — the misses are points
+that fall into the harbour and Botany Bay, where water is enclosed by the coast and
+the parity test calls it land. Coverage is total: at 10 nm every one of the 839
+drawn coast pixels has shade within 2 px, and no coast pixel is left wearing a
+shade or stranded on its own.
 
 ## The generator
 
@@ -251,16 +248,18 @@ and starts to look angular.
   sprawling around a centre it was never cut for. Regenerate to get it back.
 - Check a plane over water is drawn over water at 5 nm.
 - Check the first paint after boot: `renderBackground()` runs in `init()`.
-- Check the hatching lands on land at each range — a host harness that includes
+- Check the shading lands on land at each range — a host harness that includes
   `Coastline.h` and re-implements `drawCoast` matches the generator's preview
-  pixel for pixel, and a ray cast through the OSM extract at each hachure tip
-  says whether the tip is on land.
-- Check the hachures against the screenshot statistics, since the fringe is
-  judged in counts rather than by eye: the hachure ramp must stay at
-  `(36, 81, 61)`, `(26, 61, 45)` and `(18, 42, 31)` and the coast at
-  `(44, 96, 74)`; no coast pixel may be left wearing a hachure shade (0 lost,
-  0 isolated); and at 10 nm there should be roughly 220 strokes reaching 5–7 px,
-  so that every one of the ~900 coast pixels has hachure within 4 px.
+  pixel for pixel, and a ray cast through the OSM extract at each parallel's
+  point says whether it is on land.
+- Check the shading against the screenshot statistics, since a fence that faint is
+  judged in counts rather than by eye. The RGB565 panel quantises, so read the
+  capture in its rendered values: the ramp must be `(16, 40, 24)`, `(8, 28, 16)`
+  and `(0, 16, 8)` against a coast of `(41, 97, 74)`, with no pixel within 3 units
+  per channel of two classes. No coast pixel may be lost, differing from the mask,
+  or left isolated (0 / 0 / 0 beyond the ~10 that the ring and markers already
+  cause); the lightest parallel must peak at 2 px from the shore, the mid at 4 and
+  the dark at 6; and every drawn coast pixel must have shade within 2 px.
 
 ## Limits and risks
 

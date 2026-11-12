@@ -19,9 +19,9 @@
 // throughout here; the array is per line because a source that does not follow
 // the convention can reverse individual ways.
 //
-// The hachures are drawn at draw time from kHashGap and kHashLen rather than
-// baked: they are strokes along the line, not geometry of their own, and
-// storing them would cost more than the coast itself.
+// The land shading is drawn at draw time from kLineSpacing and kLineCount rather
+// than baked: the parallels are derived from the coast, not geometry of their
+// own, and storing them would cost several times what the coast itself does.
 #pragma once
 #include <cstdint>
 
@@ -54,8 +54,8 @@ inline constexpr int8_t kLineLand[] = {
     1, 1,
 };
 
-inline constexpr int8_t kHashGap = 4;  // px of coast between hachures
-inline constexpr int8_t kHashLen = 5;  // hachure length, landward
+inline constexpr int8_t kLineSpacing = 2;  // px between parallels
+inline constexpr int8_t kLineCount = 3;      // parallels, shore outward
 
 inline constexpr uint16_t kLineDelta[] = {
     0, 8, 14, 174, 324, 328, 332, 336, 812, 818, 1438, 1442,

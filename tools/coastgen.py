@@ -15,6 +15,10 @@ Standard library only; the machine this runs on has no numpy or shapely.
 Each line is stored as one absolute start point plus int8 steps, which is what
 keeps a 25 nm scale down to about a kilobyte. Points are rounded to whole
 pixels before encoding, so what is drawn is exactly what the preview shows.
+
+The landward shading is parallel lines set back from the shore, each one a shade
+darker than the last. They are derived at draw time from --line-spacing and
+--line-count, so they cost the header two bytes rather than a table of their own.
 """
 
 import argparse
@@ -237,62 +241,26 @@ def write_png(path, px, w, h):
         f.write(png)
 
 
-GAP_WOBBLE = (0, -1, 0, 1)
-LEN_WOBBLE = (1, 0, 1, 2, 1, 0)
+def contours(lines, sides, spacing, count):
+    """The landward parallels for one range, as (level, x0, y0, x1, y1) in pixels.
 
-
-def hachures(line, side, gap, length, state):
-    """Short landward strokes along one line, as (x0, y0, x1, y1) in pixels.
-
-    Mirrors drawCoast() in Ui.cpp: a stroke every `gap` pixels of line walked
-    (wobbled, and running `length` pixels plus a wobble, perpendicular to the
-    segment, to the side the land is on). `state` is the walk across lines —
-    the device carries it from the first segment of a range to the last, and a
-    preview that restarted the patterns per line would not be the same picture.
+    Mirrors drawCoast() in Ui.cpp: the level-th line is spacing * (level + 1)
+    pixels inland of the shore and is painted in shades[level], so the band goes
+    light at the shore and dark inland. `sides` is kLineLand — the land is on
+    that side of the stored point order.
     """
     out = []
-    for (x0, y0), (x1, y1) in zip(line, line[1:]):
-        dx, dy = x1 - x0, y1 - y0
-        seg = math.hypot(dx, dy)
-        if seg == 0:
-            continue
-        ux, uy = side * dy / seg, -side * dx / seg  # landward, one pixel long
-        sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
-        ax, ay = abs(dx), abs(dy)
-        err, x, y = ax - ay, x0, y0
-        head = True  # the pixel the previous segment ended on: not counted twice
-        while True:
-            if head:
-                head = False
-            else:
-                state["walked"] += 1
-                if state["walked"] >= gap + GAP_WOBBLE[state["drawn"] & 3]:
-                    state["walked"] = 0
-                    # Round the normal once, then take up what the rounding
-                    # lost on the dominant axis, so a diagonal stays as long.
-                    n = length + LEN_WOBBLE[state["drawn"] % 6]
-                    state["drawn"] += 1
-                    fx, fy = n * ux, n * uy
-                    tx, ty = x + iround(fx), y + iround(fy)
-                    span = max(abs(tx - x), abs(ty - y))
-                    if span < n:
-                        if abs(fx) >= abs(fy):
-                            tx += -n + span if fx < 0 else n - span
-                        else:
-                            ty += -n + span if fy < 0 else n - span
-                    # One pixel past the base, so the shore keeps its colour.
-                    bx, by = x + (tx > x) - (tx < x), y + (ty > y) - (ty < y)
-                    if (bx, by) != (tx, ty):
-                        out.append((bx, by, tx, ty))
-            if x == x1 and y == y1:
-                break
-            e2 = 2 * err
-            if e2 > -ay:
-                err -= ay
-                x += sx
-            if e2 < ax:
-                err += ax
-                y += sy
+    for line, side in zip(lines, sides):
+        for (x0, y0), (x1, y1) in zip(line, line[1:]):
+            dx, dy = x1 - x0, y1 - y0
+            seg = math.hypot(dx, dy)
+            if seg == 0:
+                continue
+            ux, uy = side * dy / seg, -side * dx / seg  # landward, one pixel long
+            for level in range(count):
+                d = spacing * (level + 1)
+                ox, oy = iround(d * ux), iround(d * uy)
+                out.append((level, x0 + ox, y0 + oy, x1 + ox, y1 + oy))
     return out
 
 
@@ -326,7 +294,7 @@ def preview(lines, sides, args, path):
     cx = cy = w // 2
     bg, ring = (0, 0, 0), (0x1f, 0x4d, 0x2b)
     coast = (0x2c, 0x60, 0x4a)
-    shades = [(0x24, 0x51, 0x3d), (0x1a, 0x3d, 0x2d), (0x12, 0x2a, 0x1f)]
+    shades = [(0x12, 0x2a, 0x1f), (0x0c, 0x1c, 0x15), (0x07, 0x11, 0x0c)]
     px = [bg] * (w * h)
     for i in (1, 2, 3):
         r = args.radius_px * i // 3
@@ -341,17 +309,15 @@ def preview(lines, sides, args, path):
     for y in range(cy - args.radius_px, cy + args.radius_px):
         if 0 <= y < h:
             px[y * w + cx] = ring
-    # Strokes first, shoreline last: a stroke crossing a bay's shore must not
-    # punch a hole in it. Then the stroke's own distance to its tip picks the
-    # shade, light at the shore and dark inland, exactly as the device does.
-    state, tips = {"drawn": 0, "walked": 0}, []
-    for line, side in zip(lines, sides):
-        tips += hachures(line, side, args.hash_gap, args.hash_len, state)
-    for x0, y0, x1, y1 in tips:
-        def shade(X, Y, x1=x1, y1=y1):
-            far = max(abs(X - cx - x1), abs(Y - cy - y1))
-            return shades[2 if far < 2 else 1 if far < 4 else 0]
-        bresenham(px, w, x0, y0, x1, y1, cx, cy, shade)
+    # Parallels first, shoreline last: a line set back from one bay runs across
+    # the shore of the next, so drawing it in place would punch a hole in the
+    # coast. Farthest line first, then inward, so an overlap darkens inward the
+    # way the device's own order does.
+    marks = contours(lines, sides, args.line_spacing, args.line_count)
+    for level in reversed(range(args.line_count)):
+        for lv, x0, y0, x1, y1 in marks:
+            if lv == level:
+                bresenham(px, w, x0, y0, x1, y1, cx, cy, shades[level])
     for line in lines:
         for (x0, y0), (x1, y1) in zip(line, line[1:]):
             bresenham(px, w, x0, y0, x1, y1, cx, cy, coast)
@@ -420,9 +386,9 @@ def emit_c(path, scales, args, counts):
 // throughout here; the array is per line because a source that does not follow
 // the convention can reverse individual ways.
 //
-// The hachures are drawn at draw time from kHashGap and kHashLen rather than
-// baked: they are strokes along the line, not geometry of their own, and
-// storing them would cost more than the coast itself.
+// The land shading is drawn at draw time from kLineSpacing and kLineCount rather
+// than baked: the parallels are derived from the coast, not geometry of their
+// own, and storing them would cost several times what the coast itself does.
 #pragma once
 #include <cstdint>
 
@@ -449,8 +415,8 @@ inline constexpr int8_t kLineLand[] = {{
 {wrap(line_land)}
 }};
 
-inline constexpr int8_t kHashGap = {args.hash_gap};  // px of coast between hachures
-inline constexpr int8_t kHashLen = {args.hash_len};  // hachure length, landward
+inline constexpr int8_t kLineSpacing = {args.line_spacing};  // px between parallels
+inline constexpr int8_t kLineCount = {args.line_count};      // parallels, shore outward
 
 inline constexpr uint16_t kLineDelta[] = {{
 {wrap(line_delta)}
@@ -485,8 +451,10 @@ def main():
     p.add_argument("--preview-dir", default="docs")
     p.add_argument("--land-side", default="left", choices=("left", "right"),
                    help="which side of the ways the land is on; OSM coastlines are 'left'")
-    p.add_argument("--hash-gap", type=int, default=4, help="pixels of coast between hachures")
-    p.add_argument("--hash-len", type=int, default=5, help="hachure length in pixels, landward")
+    p.add_argument("--line-spacing", type=int, default=2,
+                   help="pixels between the landward parallels")
+    p.add_argument("--line-count", type=int, default=3,
+                   help="number of landward parallels; 0 turns the shading off")
     p.add_argument("--no-preview", action="store_true")
     args = p.parse_args()
 

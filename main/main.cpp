@@ -118,13 +118,13 @@ extern "C" void app_main(void) {
   ui::init(feedCfg.lat, feedCfg.lon, feedCfg.radiusNm);
   ui::setNet(ui::Net::Connecting, "Starting...");
   ui::setGround(ui::Ground(settings.ground));
-  ui::setZoom(settings.zoom);
+  ui::setCoast(settings.coast != 0);
   ui::setSweep(settings.sweep != 0);
   ui::setUnits(settings.units == 1);
 
   settings.onChange("tz", [] { applyTz(settings.tz); });
   settings.onChange("ground", [] { ui::setGround(ui::Ground(settings.ground)); });
-  settings.onChange("zoom", [] { ui::setZoom(settings.zoom); });
+  settings.onChange("coast", [] { ui::setCoast(settings.coast != 0); });
   settings.onChange("sweep", [] { ui::setSweep(settings.sweep != 0); });
   settings.onChange("units", [] { ui::setUnits(settings.units == 1); });
   // Same path as a POST to /config, so the page and the stored value follow the buttons.
@@ -135,7 +135,10 @@ extern "C" void app_main(void) {
     settings.save();
   };
   ui::onGroundChosen([](ui::Ground mode) { saveInt("ground", static_cast<int>(mode)); });
-  ui::onZoomChosen([](int level) { saveInt("zoom", level); });
+  // Radius is also the range the scope draws, so saving it is what steps the
+  // radar: the "radius_nm" hook below reconfigures the feed and the scope.
+  ui::onRangeChosen([](int nm) { saveInt("radius_nm", nm); });
+  ui::onCoastChosen([](bool on) { saveInt("coast", on ? 1 : 0); });
   ui::onSweepChosen([](bool on) { saveInt("sweep", on ? 1 : 0); });
   ui::onUnitsChosen([](bool metric) { saveInt("units", metric ? 1 : 0); });
   settings.onChange("brightness", [] { display::setBrightness(settings.brightness); });

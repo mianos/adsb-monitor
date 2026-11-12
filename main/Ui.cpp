@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "Board.h"
+#include "Coastline.h"
 #include "Display.h"
 #include "Feed.h"
 #include "Geo.h"
@@ -38,8 +39,6 @@ constexpr int kRowH = 24;
 constexpr int kMaxRows = 30;
 constexpr size_t kTrailLen = 40;
 constexpr int kPickRadiusPx = 22;
-constexpr float kZoom[] = {1.0f, 0.5f, 0.25f};
-constexpr int kZoomLevels = sizeof kZoom / sizeof kZoom[0];
 constexpr float kClusterPx = 18;
 // Between polls an aircraft is carried on along its track at its ground speed,
 // but not for ever if the feed goes quiet.
@@ -65,6 +64,12 @@ constexpr lv_opa_t kListOpa = LV_OPA_70;
 
 const lv_color_t kBg = lv_color_hex(0x000000);
 const lv_color_t kRing = lv_color_hex(0x1f4d2b);
+// Geography sits under the scope marks: dimmer than the rings, so a plane or a
+// trail always wins the eye.
+const lv_color_t kCoast = lv_color_hex(0x244a3a);
+// A shade under the coast, so the hachures read as engraving on the land rather
+// than as more coastline.
+const lv_color_t kCoastHash = lv_color_hex(0x1c3a2d);
 const lv_color_t kRingText = lv_color_hex(0x3f8f55);
 const lv_color_t kText = lv_color_hex(0xe6e6e6);
 const lv_color_t kDim = lv_color_hex(0x8a8a8a);
@@ -118,7 +123,7 @@ struct State {
   int radiusNm = 25;
   Ground ground = Ground::Group;
   bool configOpen = false;
-  int zoom = 0;
+  bool coast = true;
   bool metric = false;
   std::shared_ptr<const Snapshot> snap = std::make_shared<Snapshot>();
   uint32_t generation = 0;
@@ -149,12 +154,13 @@ bool s_inHomeDirty = false;
 double s_inLat = 0, s_inLon = 0;
 int s_inRadius = 25;
 Ground s_inGround = Ground::Group;
-int s_inZoom = 0;
+bool s_inCoast = true;
 bool s_inSweep = true;
 bool s_inMetric = false;
 void (*s_unitsChosen)(bool) = nullptr;
 void (*s_groundChosen)(Ground) = nullptr;
-void (*s_zoomChosen)(int) = nullptr;
+void (*s_coastChosen)(bool) = nullptr;
+void (*s_rangeChosen)(int) = nullptr;
 void (*s_sweepChosen)(bool) = nullptr;
 
 bool s_sweepOn = false;
@@ -174,8 +180,8 @@ lv_obj_t* s_clock;
 lv_obj_t* s_status;
 lv_obj_t* s_link;
 lv_obj_t* s_range;
-lv_obj_t* s_zoomOut;
-lv_obj_t* s_zoomIn;
+lv_obj_t* s_rangeOut;
+lv_obj_t* s_rangeIn;
 lv_obj_t* s_configBtn;
 lv_obj_t* s_config;
 constexpr Ground kGroundModes[] = {Ground::Group, Ground::Show, Ground::Hide};
@@ -183,11 +189,21 @@ constexpr const char* kGroundNames[] = {"Group", "Show each", "Hide"};
 lv_obj_t* s_groundOpts[3];
 lv_obj_t* s_sweepBtn;
 lv_obj_t* s_metricBtn;
+lv_obj_t* s_coastBtn;
 lv_obj_t* s_list;
 Row s_rows[kMaxRows];
 lv_obj_t* s_detail;
 lv_obj_t* s_detailTitle;
 lv_obj_t* s_detailBody;
+
+// Which of the baked ranges the scope is showing. The table decides the
+// presets, so the screen and the coastline can never disagree.
+int rangeIndex(float nm) {
+  int best = 0;
+  for (int i = 1; i < coast::kScales; ++i)
+    if (std::abs(coast::kRangeNm[i] - nm) < std::abs(coast::kRangeNm[best] - nm)) best = i;
+  return best;
+}
 
 lv_color_t altColor(const Aircraft& a) {
   if (a.emergency) return kEmergency;
@@ -200,7 +216,7 @@ lv_color_t altColor(const Aircraft& a) {
   return lv_color_hex(0xc58cff);
 }
 
-float viewNm() { return s.radiusNm * kZoom[s.zoom]; }
+float viewNm() { return s.radiusNm; }
 // Farthest an aircraft can be and still show on the radar (the edge of the window).
 float radarLimitNm() { return viewNm() * kVisibleR / kScopeR; }
 
@@ -247,7 +263,7 @@ void rangeText(char* buf, size_t len, float nm, const char* suffix) {
 }
 
 const Aircraft* findSelected();
-void renderBackground();
+bool renderBackground();
 
 // Screen position relative to the scope centre.
 void toScope(float eastNm, float northNm, float& x, float& y) {
@@ -623,13 +639,11 @@ std::vector<Piece> s_pieces;  // of s_layout, sorted by key
 
 void updateScope() {
   std::vector<Piece> was = std::move(s_pieces);
-  const float wasNm = s_layout.viewNm;
   computeLayout();
   std::vector<Piece>& now = s_pieces;
   now = pieces(s_layout);
   std::sort(now.begin(), now.end(), [](const Piece& a, const Piece& b) { return a.key < b.key; });
-  if (s_layout.viewNm != wasNm) {
-    renderBackground();
+  if (renderBackground()) {
     lv_obj_invalidate(s_scope);
     return;
   }
@@ -657,12 +671,151 @@ void updateScope() {
 // copy from. In PSRAM: LVGL's own pool is far too small for it.
 lv_draw_buf_t s_bgBuf;
 lv_obj_t* s_bgCanvas;
-float s_bgNm = -1;
+uint16_t* s_bgPixels;  // the same buffer as s_bgBuf, as pixels, for the coastline
 
-void renderBackground() {
-  if (s_bgNm == viewNm()) return;
-  s_bgNm = viewNm();
+// What the image was built for. The rings only care about the range, but the
+// coastline is cut for a range, a location and the units on its labels, so the
+// whole lot has to match before it can be reused.
+struct BgKey {
+  float nm;
+  bool metric, coast;
+  double lat, lon;
+  bool operator==(const BgKey& o) const {
+    return nm == o.nm && metric == o.metric && coast == o.coast && lat == o.lat && lon == o.lon;
+  }
+};
+BgKey s_bgKey{-1, false, false, 0, 0};
+
+// Every coast segment of one range, as pixels, in table order.
+template <typename OnSegment>
+void walkCoast(int scale, OnSegment&& onSegment) {
+  const int cx = kScope / 2, cy = kScope / 2;  // the table is pixels from here
+  for (int i = coast::kScaleStart[scale]; i < coast::kScaleStart[scale + 1]; ++i) {
+    int x = cx + coast::kLineX[i], y = cy + coast::kLineY[i];
+    for (int d = coast::kLineDelta[i]; d < coast::kLineDelta[i + 1]; d += 2) {
+      const int nx = x + coast::kDelta[d], ny = y + coast::kDelta[d + 1];
+      onSegment(i, x, y, nx, ny);
+      x = nx;
+      y = ny;
+    }
+  }
+}
+
+// One Bresenham walk in canvas pixels, dropping anything off the canvas. The
+// coast and its hachures both come through here, so a hachure always starts on a
+// pixel the line itself owns.
+template <typename OnPixel>
+void walkPixels(int x0, int y0, int x1, int y1, OnPixel&& onPixel) {
+  int dx = std::abs(x1 - x0), dy = std::abs(y1 - y0);
+  const int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+  int err = dx - dy;
+  while (true) {
+    if (x0 >= 0 && x0 < kScope && y0 >= 0 && y0 < kScope) onPixel(x0, y0);
+    if (x0 == x1 && y0 == y1) break;
+    const int e2 = 2 * err;
+    if (e2 > -dy) { err -= dy; x0 += sx; }
+    if (e2 < dx) { err += dx; y0 += sy; }
+  }
+}
+
+// One pixel line straight into the image, in canvas pixels.
+void plotLine(int x0, int y0, int x1, int y1, uint16_t colour) {
+  walkPixels(x0, y0, x1, y1, [colour](int x, int y) { s_bgPixels[y * kScope + x] = colour; });
+}
+
+// The coastline for one range, already simplified to this scale and clipped to
+// the window by tools/coastgen.py: a start point per line, then int8 steps.
+//
+// Old-map hachures are derived here rather than baked, at one square root and
+// one rounding per segment: every kHashGap pixels of coast, a kHashLen stroke
+// pointing at the land, which kLineLand says is on the left of the stored order.
+//
+// The strokes are collected first and the shoreline is laid over them last. On a
+// jagged stretch a stroke from one bay ends up crossing the shore of the next,
+// so drawing it in place would punch holes in the coast and leave the fringe
+// speckled; underneath, the coast stays continuous and the marks read as one
+// engraved band.
+//
+// Three things keep them engraving rather than a printed comb: the base pixel
+// keeps the coast colour, so the shoreline never goes dashed at every stroke; the
+// gap and the length each wobble over a short fixed pattern, the way a hand
+// pushing a burin does; and the strokes are placed with a gap far tighter than a
+// printed comb would use, which is what makes the band read as tone.
+struct CoastStroke {
+  int16_t x0, y0, x1, y1;
+};
+constexpr int kMaxStrokes = 1024;  // three times the worst range, so it never binds
+CoastStroke s_strokes[kMaxStrokes];
+
+void drawCoast(int scale) {
+  const uint16_t colour = lv_color_to_u16(kCoast);
+  const uint16_t hash = lv_color_to_u16(kCoastHash);
+  constexpr int8_t kGapWobble[] = {0, -1, 0, 1};
+  // A shade longer than the table nominal, and uneven: at one pixel a stroke
+  // still has to be visible, and a fringe of equal combs looks printed.
+  constexpr int8_t kLenWobble[] = {1, 0, 1, 2, 1, 0};
+  int drawn = 0;   // indexes the wobble patterns; carried across lines
+  int walked = 0;  // pixels since the last hachure, likewise
+  walkCoast(scale, [&](int i, int x, int y, int nx, int ny) {
+    const int dx = nx - x, dy = ny - y;
+    const float seg = std::sqrt(static_cast<float>(dx * dx + dy * dy));
+    const float side = static_cast<float>(coast::kLineLand[i]);
+    // Landward normal, one pixel long. y runs down the scope, so the left of
+    // the walk — where the land is — is (dy, -dx).
+    const float ux = seg > 0.0f ? side * dy / seg : 0.0f;
+    const float uy = seg > 0.0f ? -side * dx / seg : 0.0f;
+    bool head = true;  // the pixel the previous segment ended on
+    walkPixels(x, y, nx, ny, [&](int px, int py) {
+      if (head) {  // do not count a vertex twice
+        head = false;
+        return;
+      }
+      if (++walked < coast::kHashGap + kGapWobble[drawn & 3]) return;
+      walked = 0;
+      if (drawn >= kMaxStrokes) return;
+      // Round the stroke once, then take up whatever the rounding lost on the
+      // dominant axis. Rounding pixel by pixel, or each axis on its own,
+      // shortens a diagonal normal until the stroke is a stray speck.
+      const int length = coast::kHashLen + kLenWobble[drawn % 6];
+      ++drawn;
+      const float fx = length * ux, fy = length * uy;
+      int tx = px + static_cast<int>(lroundf(fx));
+      int ty = py + static_cast<int>(lroundf(fy));
+      const int span = std::max(std::abs(tx - px), std::abs(ty - py));
+      if (span < length) {
+        const int shortfall = length - span;
+        if (std::abs(fx) >= std::abs(fy)) tx += fx < 0 ? -shortfall : shortfall;
+        else ty += fy < 0 ? -shortfall : shortfall;
+      }
+      // Start at the pixel past the base, so the coast keeps its own colour.
+      s_strokes[drawn - 1] = {static_cast<int16_t>(px + (tx > px) - (tx < px)),
+                              static_cast<int16_t>(py + (ty > py) - (ty < py)),
+                              static_cast<int16_t>(tx), static_cast<int16_t>(ty)};
+    });
+  });
+  for (int s = 0; s < drawn; ++s) {
+    plotLine(s_strokes[s].x0, s_strokes[s].y0, s_strokes[s].x1, s_strokes[s].y1, hash);
+  }
+  walkCoast(scale, [&](int, int x, int y, int nx, int ny) { plotLine(x, y, nx, ny, colour); });
+}
+
+// The points are pixels from the location the table was cut for, and are scaled
+// for one range. A scope somewhere else, or at a range between presets — the
+// settings are snapped at boot, but /config can set anything — would get the
+// coast in the wrong place or at the wrong size. Draw nothing rather than that.
+bool coastApplies() {
+  float dist, bearing;
+  geo::rangeBearing(s.homeLat, s.homeLon, coast::kHomeLat, coast::kHomeLon, dist, bearing);
+  return dist < 0.1f && std::abs(coast::kRangeNm[rangeIndex(viewNm())] - viewNm()) < 0.5f;
+}
+
+bool renderBackground() {
+  const BgKey key{viewNm(), s.metric, s.coast, s.homeLat, s.homeLon};
+  if (key == s_bgKey) return false;
+  s_bgKey = key;
   lv_canvas_fill_bg(s_bgCanvas, kBg, LV_OPA_COVER);
+  // Before the rings: geography belongs under the scope marks.
+  if (s.coast && coastApplies()) drawCoast(rangeIndex(viewNm()));
   lv_layer_t layer;
   lv_canvas_init_layer(s_bgCanvas, &layer);
   const int cx = kScope / 2, cy = kScope / 2;
@@ -695,6 +848,7 @@ void renderBackground() {
   drawLabel(&layer, "N", &lv_font_montserrat_12, kRingText, cx - 14, cy - kScopeR + 1, 20);
   drawRing(&layer, cx, cy, 3, 2, kText);  // home
   lv_canvas_finish_layer(s_bgCanvas, &layer);
+  return true;
 }
 
 void drawScope(lv_event_t* e) {
@@ -864,6 +1018,18 @@ void applySweep(bool on) {
     shownPosition(a, now, p.eastNm, p.northNm);
   }
   lv_obj_set_state(s_sweepBtn, LV_STATE_CHECKED, on);
+}
+
+void applyCoast(bool on) {
+  if (on == s.coast) return;
+  s.coast = on;
+  lv_obj_set_state(s_coastBtn, LV_STATE_CHECKED, on);
+}
+
+void onCoastClicked(lv_event_t*) {
+  const bool on = !s.coast;
+  setCoast(on);
+  if (s_coastChosen) s_coastChosen(on);
 }
 
 void onSweepClicked(lv_event_t*) {
@@ -1064,15 +1230,9 @@ void updateRange() {
   char buf[16];
   rangeText(buf, sizeof buf, viewNm(), distUnit());
   lv_label_set_text(s_range, buf);
-  lv_obj_set_state(s_zoomOut, LV_STATE_DISABLED, s.zoom == 0);
-  lv_obj_set_state(s_zoomIn, LV_STATE_DISABLED, s.zoom == kZoomLevels - 1);
-}
-
-void applyZoom(int zoom) {
-  s.zoom = std::clamp(zoom, 0, kZoomLevels - 1);
-  updateRange();
-  rebuildList();
-  updateScope();
+  const int i = rangeIndex(viewNm());
+  lv_obj_set_state(s_rangeOut, LV_STATE_DISABLED, i == coast::kScales - 1);
+  lv_obj_set_state(s_rangeIn, LV_STATE_DISABLED, i == 0);
 }
 
 void applyUnits(bool metric) {
@@ -1082,9 +1242,7 @@ void applyUnits(bool metric) {
   updateRange();
   rebuildList();
   if (!s.selected.empty()) refreshDetail();
-  s_bgNm = -1;  // the ring labels
-  renderBackground();
-  lv_obj_invalidate(s_scope);
+  if (renderBackground()) lv_obj_invalidate(s_scope);  // the ring labels
 }
 
 void onMetricClicked(lv_event_t*) {
@@ -1093,14 +1251,27 @@ void onMetricClicked(lv_event_t*) {
   if (s_unitsChosen) s_unitsChosen(metric);
 }
 
-// A zoom the user picked, as opposed to one restored from settings.
-void chooseZoom(int zoom) {
-  applyZoom(zoom);
-  if (s_zoomChosen) s_zoomChosen(s.zoom);
+// A range the user picked, as opposed to one restored from settings. The setting
+// is the single source of truth: saving it reconfigures the feed, which calls
+// setHome, which brings the scope to the same range a tick later.
+void chooseRange(int index) {
+  index = std::clamp(index, 0, coast::kScales - 1);
+  const int nm = static_cast<int>(std::lround(coast::kRangeNm[index]));
+  if (nm == s.radiusNm) return;
+  if (s_rangeChosen) {
+    s_rangeChosen(nm);
+  } else {
+    s.radiusNm = nm;
+    updateRange();
+    rebuildList();
+    updateScope();
+  }
 }
 
-void onZoomClicked(lv_event_t* e) {
-  chooseZoom(s.zoom + static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e))));
+void onRangeClicked(lv_event_t* e) {
+  // "-" is wider, so it steps up the list; "+" is tighter.
+  const int dir = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+  chooseRange(rangeIndex(s.radiusNm) + dir);
 }
 
 void updateGroundButtons() {
@@ -1144,7 +1315,7 @@ void onScopeClicked(lv_event_t*) {
   float bestD = kPickRadiusPx;
   const int64_t now = esp_timer_get_time();
   for (const Aircraft& a : s.snap->aircraft) {
-    // A tap on a ground badge falls through to zoom, which splits the crowd.
+    // A tap on a ground badge falls through to the range, which splits the crowd.
     if (!drawnSingly(a)) continue;
     float east, north, x, y;
     if (!drawnPosition(a, now, east, north)) continue;
@@ -1159,7 +1330,7 @@ void onScopeClicked(lv_event_t*) {
     s.selected = best->hex;
     s.configOpen = false;
   } else {
-    chooseZoom((s.zoom + 1) % kZoomLevels);
+    chooseRange((rangeIndex(s.radiusNm) - 1 + coast::kScales) % coast::kScales);
   }
   refreshDetail();
   updateScope();
@@ -1228,16 +1399,9 @@ void updateStatus() {
     snprintf(buf, sizeof buf, "Fetching");
   } else {
     const int age = static_cast<int>((now - s.snap->fetchedUs) / 1000000);
-    // Zoomed in, the radar shows fewer than the list, so say how many of them it shows.
+    // The feed is fetched for the range on show, so every aircraft is in view.
     char count[40];
-    if (s.zoom == 0) {
-      snprintf(count, sizeof count, "%d in the air", flyingNow());
-    } else {
-      const float limit = radarLimitNm();
-      const auto inView = std::count_if(s.snap->aircraft.begin(), s.snap->aircraft.end(),
-                                        [limit](const Aircraft& a) { return !a.onGround && a.distNm <= limit; });
-      snprintf(count, sizeof count, "%d of %d in air", static_cast<int>(inView), flyingNow());
-    }
+    snprintf(count, sizeof count, "%d in the air", flyingNow());
     snprintf(buf, sizeof buf, "%s\n%s%ds ago", count, s.error.empty() ? "" : "STALE ", age);
   }
   setText(s_status, buf);
@@ -1295,7 +1459,7 @@ void updateClock() {
 }
 
 void tick(lv_timer_t*) {
-  bool homeDirty, groundChanged, zoomChanged, sweep, metric;
+  bool homeDirty, groundChanged, sweep, metric, coast;
   {
     std::lock_guard<std::mutex> g(s_inMutex);
     s.net = s_inNet;
@@ -1317,14 +1481,13 @@ void tick(lv_timer_t*) {
     }
     groundChanged = s.ground != s_inGround;
     s.ground = s_inGround;
-    zoomChanged = s.zoom != s_inZoom;
-    if (zoomChanged) s.zoom = s_inZoom;
+    coast = s_inCoast;
     sweep = s_inSweep;
     metric = s_inMetric;
   }
   applySweep(sweep);
   applyUnits(metric);
-  if (zoomChanged) applyZoom(s.zoom);
+  applyCoast(coast);
   if (homeDirty) {
     s.trails.clear();
     updateRange();
@@ -1422,9 +1585,9 @@ void init(double homeLat, double homeLon, int radiusNm) {
   lv_obj_add_event_cb(s_scope, drawScope, LV_EVENT_DRAW_MAIN, nullptr);
   lv_obj_add_event_cb(s_scope, onScopeClicked, LV_EVENT_CLICKED, nullptr);
 
-  void* bgPixels = heap_caps_malloc(kScope * kScope * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
-  assert(bgPixels);
-  lv_draw_buf_init(&s_bgBuf, kScope, kScope, LV_COLOR_FORMAT_RGB565, kScope * sizeof(uint16_t), bgPixels,
+  s_bgPixels = static_cast<uint16_t*>(heap_caps_malloc(kScope * kScope * sizeof(uint16_t), MALLOC_CAP_SPIRAM));
+  assert(s_bgPixels);
+  lv_draw_buf_init(&s_bgBuf, kScope, kScope, LV_COLOR_FORMAT_RGB565, kScope * sizeof(uint16_t), s_bgPixels,
                    kScope * kScope * sizeof(uint16_t));
   s_bgCanvas = lv_canvas_create(screen);
   lv_canvas_set_draw_buf(s_bgCanvas, &s_bgBuf);
@@ -1509,13 +1672,19 @@ void init(double homeLat, double homeLon, int radiusNm) {
     lv_obj_align(s_groundOpts[i], LV_ALIGN_TOP_LEFT, 0, 46 + i * (kButtonH + 4));
     lv_obj_set_style_bg_color(s_groundOpts[i], kRing, LV_STATE_CHECKED);
   }
-  constexpr int kHalfW = (kInnerW - 8 - 4) / 2, kTogglesY = 46 + 3 * (kButtonH + 4) + 6;
-  s_sweepBtn = button(s_config, "Sweep", &lv_font_montserrat_14, 0, kHalfW, onSweepClicked, 0);
+  // Three across, so the labels drop to 12 px to fit 45 px of button.
+  constexpr int kGap = 4, kThirdW = (kInnerW - 8 - 2 * kGap) / 3;
+  constexpr int kTogglesY = 46 + 3 * (kButtonH + 4) + 6;
+  s_sweepBtn = button(s_config, "Sweep", &lv_font_montserrat_12, 0, kThirdW, onSweepClicked, 0);
   lv_obj_align(s_sweepBtn, LV_ALIGN_TOP_LEFT, 0, kTogglesY);
   lv_obj_set_style_bg_color(s_sweepBtn, kRing, LV_STATE_CHECKED);
-  s_metricBtn = button(s_config, "Metric", &lv_font_montserrat_14, 0, kHalfW, onMetricClicked, 0);
-  lv_obj_align(s_metricBtn, LV_ALIGN_TOP_LEFT, kHalfW + 4, kTogglesY);
+  s_metricBtn = button(s_config, "Metric", &lv_font_montserrat_12, 0, kThirdW, onMetricClicked, 0);
+  lv_obj_align(s_metricBtn, LV_ALIGN_TOP_LEFT, kThirdW + kGap, kTogglesY);
   lv_obj_set_style_bg_color(s_metricBtn, kRing, LV_STATE_CHECKED);
+  s_coastBtn = button(s_config, "Coast", &lv_font_montserrat_12, 0, kThirdW, onCoastClicked, 0);
+  lv_obj_align(s_coastBtn, LV_ALIGN_TOP_LEFT, 2 * (kThirdW + kGap), kTogglesY);
+  lv_obj_set_style_bg_color(s_coastBtn, kRing, LV_STATE_CHECKED);
+  lv_obj_set_state(s_coastBtn, LV_STATE_CHECKED, s.coast);
   lv_obj_t* done = button(s_config, "Done", &lv_font_montserrat_14, 0, kInnerW - 8, onConfigClicked, 0);
   lv_obj_align(done, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
@@ -1551,11 +1720,11 @@ void init(double homeLat, double homeLon, int radiusNm) {
   lv_label_set_text(s_link, "");
   lv_obj_align(s_link, LV_ALIGN_TOP_LEFT, 2, 34);
 
-  // [-] range [+] [settings]; "+" zooms in (a smaller range), as on a map.
-  constexpr int kZoomW = 35, kRangeW = 50, kConfigW = kInnerW - 2 * kZoomW - kRangeW - 2;
-  s_zoomOut = button(controls, LV_SYMBOL_MINUS, &lv_font_montserrat_14, 0, kZoomW, onZoomClicked, -1, kBarButtonH);
-  s_zoomIn = button(controls, LV_SYMBOL_PLUS, &lv_font_montserrat_14, kZoomW + kRangeW, kZoomW, onZoomClicked, 1,
-                    kBarButtonH);
+  // [-] range [+] [settings]; "+" steps to a tighter range, as on a map.
+  constexpr int kStepW = 35, kRangeW = 50, kConfigW = kInnerW - 2 * kStepW - kRangeW - 2;
+  s_rangeOut = button(controls, LV_SYMBOL_MINUS, &lv_font_montserrat_14, 0, kStepW, onRangeClicked, 1, kBarButtonH);
+  s_rangeIn = button(controls, LV_SYMBOL_PLUS, &lv_font_montserrat_14, kStepW + kRangeW, kStepW, onRangeClicked, -1,
+                     kBarButtonH);
   s_configBtn = button(controls, LV_SYMBOL_SETTINGS, &lv_font_montserrat_14, kInnerW - kConfigW, kConfigW,
                        onConfigClicked, 0, kBarButtonH);
   lv_obj_set_style_bg_color(s_configBtn, kButtonPressed, LV_STATE_CHECKED);
@@ -1564,7 +1733,7 @@ void init(double homeLat, double homeLon, int radiusNm) {
   lv_obj_set_style_text_align(s_range, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_style_text_font(s_range, &lv_font_montserrat_14, 0);
   lv_obj_set_style_text_color(s_range, kRingText, 0);
-  lv_obj_align(s_range, LV_ALIGN_BOTTOM_LEFT, kZoomW, -12);
+  lv_obj_align(s_range, LV_ALIGN_BOTTOM_LEFT, kStepW, -12);
   updateRange();
   updateGroundButtons();
 
@@ -1587,12 +1756,14 @@ void setGround(Ground mode) {
 
 void onGroundChosen(void (*cb)(Ground mode)) { s_groundChosen = cb; }
 
-void setZoom(int level) {
+void setCoast(bool on) {
   std::lock_guard<std::mutex> g(s_inMutex);
-  s_inZoom = std::clamp(level, 0, kZoomLevels - 1);
+  s_inCoast = on;
 }
 
-void onZoomChosen(void (*cb)(int level)) { s_zoomChosen = cb; }
+void onCoastChosen(void (*cb)(bool on)) { s_coastChosen = cb; }
+
+void onRangeChosen(void (*cb)(int nm)) { s_rangeChosen = cb; }
 
 void setSweep(bool on) {
   std::lock_guard<std::mutex> g(s_inMutex);

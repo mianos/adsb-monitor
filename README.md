@@ -14,7 +14,9 @@ and a rectangular one over the panel:
 
 - **Radar (left):** you're in the middle, north is up, and there are three range
   rings with their distance in nautical miles. Nothing is drawn in the corners
-  outside the circle. Each plane is a small plane shape pointing the way it's
+  outside the circle. A dim coastline shows where the land is, so a plane leaving
+  over water reads as one. It is generated for the four ranges and this location
+  (see [Coastline](#coastline)); `Coast` in the settings turns it off. Each plane is a small plane shape pointing the way it's
   flying, and each helicopter a dot with a rotor cross, with the callsign next
   to it. A fading trail shows where it's been. A sweep line goes round every
   4 seconds, and each aircraft moves, or first appears, as the beam passes it,
@@ -35,9 +37,8 @@ and a rectangular one over the panel:
 - **List (top right):** the aircraft on the radar, up to 30, one line each with
   callsign, altitude (with an arrow if it is climbing or descending) and
   distance. Flying aircraft come first, nearest
-  first, then those on the ground. Zooming in shortens the list to match, and
-  the status line says how many of the flying aircraft are in view. Swipe to
-  scroll.
+  first, then those on the ground. A tighter range fetches less, so the list
+  shortens with it. Swipe to scroll.
 - **Status (bottom right):**
   - the time, how many aircraft are in the air now, and how long ago the data
     was updated (red with STALE if the last update failed)
@@ -53,12 +54,13 @@ Touch:
 - **Tap a plane or a list row** to see its details: registration, type, altitude,
   climb or descent rate, speed, track, distance and bearing, squawk, and ICAO hex.
   Tap the details to go back.
-- **Tap an empty part of the radar**, or use **+** and **−**, to zoom in to ½ or ¼
-  of the range. Tapping the radar at ¼ takes it back to full range. The range
-  is remembered across restarts.
+- **Tap an empty part of the radar**, or use **+** and **−**, to step through the
+  four ranges: 50, 25, 10 and 5 nm. **+** steps in, **−** out, and tapping the
+  radar at 5 nm goes back to 50. The range is the fetch radius too, so a tighter
+  scope fetches less, and it is remembered across restarts.
 - **Tap the gear** to choose how aircraft on the ground are shown: grouped into
-  count badges, each one, or hidden, and to turn the **Sweep** and **Metric**
-  units on or off. The choices are saved, the same as on the settings page.
+  count badges, each one, or hidden, and to turn the **Sweep**, **Metric** units
+  and **Coast** coastline on or off. The choices are saved, the same as on the settings page.
   Tap **Done** or the gear again to go back to the list.
 
 ## First start
@@ -78,8 +80,8 @@ Open `http://adsb/` or `http://adsb.mianos.com/`. You can change:
 - the network name
 - screen brightness
 - time zone
-- your location, and the radius to show (1 to 250 nm)
-- how aircraft on the ground are shown, the units, and the radar sweep
+- your location, and the range to show (5, 10, 25 or 50 nm)
+- how aircraft on the ground are shown, the units, the radar sweep and the coastline
 - where the data comes from (see [Data providers](#data-providers))
 
 Changing the network name restarts the monitor. Every other change applies
@@ -89,10 +91,53 @@ The same settings as JSON:
 
 ```sh
 curl http://adsb.mianos.com/config
-curl -X POST -d '{"radius_nm":40}' http://adsb.mianos.com/config
+curl -X POST -d '{"radius_nm":50}' http://adsb.mianos.com/config
 curl http://adsb.mianos.com/aircraft
 curl -o screen.bmp http://adsb.mianos.com/screenshot   # what the display shows now
 ```
+
+## Coastline
+
+The land outline is OpenStreetMap coastline (© OpenStreetMap contributors, ODbL),
+cut to what the screen can show and stored in `main/Coastline.h` as four small
+arrays. In all they are 2,502 bytes of flash, and the device only plots pixels
+from them — no projection, no clipping, no trigonometry:
+
+| Range | Coastline |
+|---|---|
+| 5 nm | 5 lines, 169 points |
+| 10 nm | 3 lines, 245 points |
+| 25 nm | 12 lines, 409 points |
+| 50 nm | 6 lines, 349 points |
+
+![The radar at 10 nm with the coastline](docs/screenshot-coast.png)
+
+The land side of the coast is hatched, the way an old chart shades a shore: short
+strokes every 3 pixels of coastline, 5 pixels long, pointing inland, at ±1 px of
+spacing and +0–2 px of length so the band is uneven. They are not stored — they
+are derived while the line is drawn, from the same pixel walk, and then laid
+under the shoreline so the coast itself stays continuous. The tables therefore
+carry only one byte per line (`kLineLand`) saying which side the land is on. OSM
+coastline ways carry land on their left, and projecting them to the scope keeps
+that, so the byte is `+1` throughout.
+
+The data is generated for one location and those four ranges, because each range
+is simplified to a pixel of that scale. To move the radar, or to use other
+ranges:
+
+```sh
+./tools/coastgen.py --lat -33.9200 --lon 151.1998 --ranges 5,10,25,50
+./build.sh flash
+```
+
+Each run writes the header and a preview PNG per range into `docs/`, so the
+result can be looked at before it is flashed. `--hash-gap` and `--hash-len`
+change the hatching — the defaults read as an engraved band, wider combs it, 0
+turns it off — and `--land-side right` flips it for a source that stores coast
+with the land on the other side. If the location in the settings is
+not the one the data was cut for, the coastline is not drawn at all rather than
+drawn in the wrong place. `--tol-px` trades detail for size: 0.75 is sharper,
+2 is coarser and smaller.
 
 ## Data providers
 

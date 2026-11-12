@@ -12,3 +12,7 @@ tags
 
 # Local flash backups
 *-backup.bin
+
+# coastgen raw Overpass extracts (large, refetchable)
+tools/.cache/
+__pycache__/

@@ -34,13 +34,15 @@ td,th{text-align:left;padding:.25rem .4rem;border-bottom:1px solid #eee}
 <fieldset><legend>Location (centre of the radar)</legend>
 <label>Latitude<input name="latitude" inputmode="decimal" required><small>South is negative</small></label>
 <label>Longitude<input name="longitude" inputmode="decimal" required><small>East is positive</small></label>
-<label>Radius (nm)<input name="radius_nm" type="number" min="1" max="250" required>
-<small>Aircraft within this distance are fetched; it is also the radar's outer ring. Tap empty radar to zoom in.</small></label>
+<label>Range<select name="radius_nm"><option value="5">5 nm</option><option value="10">10 nm</option><option value="25">25 nm</option><option value="50">50 nm</option></select>
+<small>Aircraft within this distance are fetched; it is also the radar's outer ring. These are the ranges the coastline was generated for &mdash; change them in tools/coastgen.py and regenerate.</small></label>
 <label>On the ground<select name="ground"><option value="1">Group into count badges</option><option value="2">Show each one</option><option value="0">Hide</option></select>
 <small>Parked aircraft crowd airports. Grouped badges split apart as you zoom in.</small></label>
 <label>Units<select name="units"><option value="0">Aviation (ft, nm, kt)</option><option value="1">Metric (m, km, km/h)</option></select></label>
 <label>Radar sweep<select name="sweep"><option value="1">On</option><option value="0">Off</option></select>
 <small>With the sweep on, each aircraft moves when the beam passes it.</small></label>
+<label>Coastline<select name="coast"><option value="1">On</option><option value="0">Off</option></select>
+<small>Drawn from data cut for the location and range above. Moving either needs <code>tools/coastgen.py</code> and a rebuild.</small></label>
 </fieldset>
 <fieldset><legend>Data source</legend>
 <label>Provider<select name="provider"></select></label>
@@ -56,7 +58,7 @@ adsb.lol allows 500 requests a day without a key. Headers are visible to anyone 
 <table><thead><tr><th>Flight</th><th>Type</th><th>Alt ft</th><th>nm</th><th>Brg</th></tr></thead><tbody id="ac"></tbody></table>
 <script>
 const f=document.getElementById('f'),st=document.getElementById('status');
-const ints=['radius_nm','brightness','ground','units','sweep'];
+const ints=['radius_nm','brightness','ground','units','sweep','coast'];
 const pv=f.elements.provider,pt=f.elements.providers;
 function table(){try{const t=JSON.parse(pt.value);return t&&typeof t==='object'&&!Array.isArray(t)?t:null;}catch(e){return null;}}
 function options(want){const t=table();if(!t)return;const keep=want??pv.value;pv.replaceChildren();

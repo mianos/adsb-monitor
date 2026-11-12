@@ -18,9 +18,11 @@ void setHome(double lat, double lon, int radiusNm);
 void setGround(Ground mode);
 // Called on the UI task when the settings view changes the mode, so it can be saved.
 void onGroundChosen(void (*cb)(Ground mode));
-// Zoom level 0 (full range), 1 (half) or 2 (quarter); the "zoom" setting.
-void setZoom(int level);
-void onZoomChosen(void (*cb)(int level));
+// The coastline on the scope; the "coast" setting.
+void setCoast(bool on);
+void onCoastChosen(void (*cb)(bool on));
+// The range the user stepped to with + / -, in nm, to be saved as "radius_nm".
+void onRangeChosen(void (*cb)(int nm));
 // The decorative rotating sweep line; the "sweep" setting.
 void setSweep(bool on);
 void onSweepChosen(void (*cb)(bool on));

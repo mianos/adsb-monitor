@@ -19,6 +19,13 @@ pixels before encoding, so what is drawn is exactly what the preview shows.
 The landward shading is parallel lines set back from the shore, each one a shade
 darker than the last. They are derived at draw time from --line-spacing and
 --line-count, so they cost the header two bytes rather than a table of their own.
+
+OSM does not put every inlet on the coastline. Sydney Harbour, Middle Harbour,
+Broken Bay, Pittwater and North Harbour are natural=water/water=harbour
+polygons, and the coastline runs straight across their mouths, so a
+coastline-only bake shows the open sea and nothing else. Those polygons are
+fetched as well and their outer rings drawn as shore, and the crude closure
+ways the coastline uses at each mouth are dropped so the entrance stays open.
 """
 
 import argparse
@@ -26,6 +33,7 @@ import json
 import math
 import os
 import sys
+import time
 import urllib.parse
 import urllib.request
 
@@ -172,33 +180,69 @@ def to_pixels(lines, scale):
 # --------------------------------------------------------------------------
 # Sources
 
-def overpass_query(lat, lon, radius_nm):
+def bbox_csv(lat, lon, radius_nm):
     dlat = radius_nm / 60.0 * 1.08
     dlon = dlat / max(math.cos(lat * DEG), 0.1)
-    bbox = f"{lat - dlat:.4f},{lon - dlon:.4f},{lat + dlat:.4f},{lon + dlon:.4f}"
-    return f'[out:json][timeout:180];way["natural"="coastline"]({bbox});out geom;'
+    return f"{lat - dlat:.4f},{lon - dlon:.4f},{lat + dlat:.4f},{lon + dlon:.4f}"
 
 
-def fetch_osm(lat, lon, radius_nm, cache_dir):
-    key = f"{lat:.3f}_{lon:.3f}_{radius_nm:.0f}.json"
+def overpass_query(lat, lon, radius_nm):
+    return (f'[out:json][timeout:180];'
+            f'way["natural"="coastline"]({bbox_csv(lat, lon, radius_nm)});out geom;')
+
+
+def water_query(lat, lon, radius_nm):
+    """Harbours are water polygons, not coastline; see the module docstring."""
+    return (f'[out:json][timeout:180];'
+            f'relation["natural"="water"]["water"="harbour"]'
+            f'({bbox_csv(lat, lon, radius_nm)});out geom;')
+
+
+OVERPASS = ("https://overpass-api.de/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter")
+
+
+def overpass(query, timeout=300):
+    """Run one query, trying each mirror twice: overpass-api.de 502s a lot."""
+    last = None
+    for url in OVERPASS:
+        for _ in range(2):
+            try:
+                req = urllib.request.Request(
+                    url, data=urllib.parse.urlencode({"data": query}).encode(),
+                    headers={"User-Agent": "adsb-monitor coastgen/1.0"})
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    raw = r.read()
+                json.loads(raw)  # a truncated reply is not a cache entry
+                return raw
+            except Exception as e:  # noqa: BLE001 - any failure is worth a retry
+                last = e
+                time.sleep(2)
+    raise SystemExit(f"Overpass failed on both mirrors: {last}")
+
+
+def fetch(query, key, cache_dir):
     path = os.path.join(cache_dir, key)
     os.makedirs(cache_dir, exist_ok=True)
     if os.path.exists(path):
         print(f"cached   {path}")
         return json.load(open(path))
-    query = overpass_query(lat, lon, radius_nm)
     print(f"fetching {len(query)} byte query from Overpass (can take a minute)...")
-    req = urllib.request.Request(
-        "https://overpass-api.de/api/interpreter",
-        data=urllib.parse.urlencode({"data": query}).encode(),
-        headers={"User-Agent": "adsb-monitor coastgen/1.0"})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        raw = r.read()
-    json.loads(raw)  # fail here rather than at the first use
+    raw = overpass(query)
     with open(path, "wb") as f:
         f.write(raw)
     print(f"saved    {path} ({len(raw) / 1024:.0f} KB)")
     return json.loads(raw)
+
+
+def fetch_osm(lat, lon, radius_nm, cache_dir):
+    return fetch(overpass_query(lat, lon, radius_nm),
+                 f"{lat:.3f}_{lon:.3f}_{radius_nm:.0f}.json", cache_dir)
+
+
+def fetch_water(lat, lon, radius_nm, cache_dir):
+    return fetch(water_query(lat, lon, radius_nm),
+                 f"{lat:.3f}_{lon:.3f}_{radius_nm:.0f}.water.json", cache_dir)
 
 
 def lines_from_osm(doc):
@@ -217,6 +261,150 @@ def lines_from_ne(path):
         else:
             for part in g["coordinates"]:
                 yield [(c[1], c[0]) for c in part]
+
+
+# Harbours: OSM keeps these as water polygons, not coastline.
+
+def assemble_rings(members, role):
+    """Chain a relation's member ways into rings, in the order given."""
+    segs = {}
+    for m in members:
+        geom = m.get("geometry") or []
+        if m.get("type") == "way" and m.get("role") == role and len(geom) >= 2:
+            segs[m["ref"]] = [(p["lat"], p["lon"]) for p in geom]
+    used, rings = set(), []
+    for start in list(segs):
+        if start in used:
+            continue
+        chain = list(segs[start])
+        used.add(start)
+        while len(chain) > 1 and chain[0] != chain[-1]:
+            tail = chain[-1]
+            nxt = None
+            for wid, w in segs.items():
+                if wid in used:
+                    continue
+                if w[0] == tail:
+                    nxt = (wid, w[1:])
+                    break
+                if w[-1] == tail:
+                    nxt = (wid, list(reversed(w))[1:])
+                    break
+            if nxt is None:
+                break
+            used.add(nxt[0])
+            chain.extend(nxt[1])
+        if len(chain) > 3:
+            rings.append(chain)
+    return rings
+
+
+def ring_area(pts):
+    """Signed shoelace area; positive means counter-clockwise (y up)."""
+    a = 0.0
+    for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+        a += x1 * y2 - x2 * y1
+    return a / 2.0
+
+
+def point_in_ring(p, ring):
+    x, y = p
+    hit = False
+    j = len(ring) - 1
+    for i in range(len(ring)):
+        xi, yi = ring[i]
+        xj, yj = ring[j]
+        if (yi > y) != (yj > y):
+            if x < xj + (xi - xj) * (y - yj) / (yi - yj):
+                hit = not hit
+        j = i
+    return hit
+
+
+def harbour_rings(doc, skip=()):
+    """Outer rings of the harbour water polygons, coarser copies dropped.
+
+    OSM carries more than one polygon for Port Jackson: the detailed one, and
+    an older 'Sydney Harbour' traced on council boundaries (its own note says
+    so). A body whose sample points mostly sit inside a larger body is a copy
+    and is skipped; `skip` names relations by id for the copies that rule
+    cannot separate.
+    """
+    bodies = []
+    for el in doc.get("elements", []):
+        if el.get("id") in skip:
+            print(f"  water    skipping relation {el.get('id')} "
+                  f"({el.get('tags', {}).get('name')}) by request")
+            continue
+        rings = assemble_rings(el.get("members", []), "outer")
+        if not rings:
+            continue
+        area = sum(abs(ring_area(r)) for r in rings)
+        bodies.append((area, el.get("id"), el.get("tags", {}).get("name"), rings))
+    bodies.sort(reverse=True)
+    keep = []
+    for area, rid, name, rings in bodies:
+        biggest = max(rings, key=lambda r: abs(ring_area(r)))
+        sample = [biggest[i] for i in range(0, len(biggest) - 1,
+                                            max(1, len(biggest) // 12))][:12]
+        dup = False
+        for _, krid, kname, krings in keep:
+            outer = max(krings, key=lambda r: abs(ring_area(r)))
+            if sum(1 for p in sample if point_in_ring(p, outer)) >= len(sample) * 2 // 3:
+                print(f"  water    dropping relation {rid} ({name}) — inside {krid} ({kname})")
+                dup = True
+                break
+        if not dup:
+            keep.append((area, rid, name, rings))
+            print(f"  water    keeping relation {rid} ({name}), {len(rings)} ring(s)")
+    return [r for _, _, _, rings in keep for r in rings]
+
+
+def split_long(pts, max_len):
+    """Cut a ring where it takes a straight shortcut.
+
+    The polygons are closed across their mouths with the same crude ways the
+    coastline uses there, so a segment hundreds of metres long where every
+    other one is ten is a closure line, not shore. Leaving it out is what makes
+    the harbour mouth read as an opening.
+    """
+    out, cur = [], [pts[0]]
+    for q in pts[1:]:
+        if math.hypot(q[0] - cur[-1][0], q[1] - cur[-1][1]) > max_len:
+            if len(cur) > 1:
+                out.append(cur)
+            cur = [q]
+        else:
+            cur.append(q)
+    if len(cur) > 1:
+        out.append(cur)
+    return out
+
+
+def inside_fraction(pts, polys, step_nm=0.014):
+    """Share of a way's length that lies in harbour water."""
+    lo_x = min(p[0] for p in pts) - 0.01
+    hi_x = max(p[0] for p in pts) + 0.01
+    lo_y = min(p[1] for p in pts) - 0.01
+    hi_y = max(p[1] for p in pts) + 0.01
+    near = [r for r in polys
+            if not (max(p[0] for p in r) < lo_x or min(p[0] for p in r) > hi_x
+                    or max(p[1] for p in r) < lo_y or min(p[1] for p in r) > hi_y)]
+    if not near:
+        return 0.0
+    total = inside = 0.0
+    for (a1, o1), (a2, o2) in zip(pts, pts[1:]):
+        d = math.hypot(a2 - a1, o2 - o1)
+        if d == 0:
+            continue
+        n = max(1, int(d / step_nm))
+        for k in range(n):
+            t = (k + 0.5) / n
+            p = (a1 + (a2 - a1) * t, o1 + (o2 - o1) * t)
+            total += d / n
+            if any(point_in_ring(p, r) for r in near):
+                inside += d / n
+    return inside / total if total else 0.0
 
 
 def write_png(path, px, w, h):
@@ -335,7 +523,7 @@ def preview(lines, sides, args, path):
         off = args.line_spacing * (level + 1)
         need = off - args.line_spacing
         for (ux, uy, x0, y0, x1, y1), r in zip(segs, room):
-            if r < need:
+            if r < need or (ux == 0.0 and uy == 0.0):
                 continue
             ox, oy = iround(off * ux), iround(off * uy)
             paint_over(x0 + ox, y0 + oy, x1 + ox, y1 + oy, shades[level])
@@ -389,7 +577,7 @@ def emit_c(path, scales, args, counts):
     body = f'''// Generated by tools/coastgen.py — do not edit.
 //
 // Coastline for the radar's ranges, already projected to the {args.scope} px scope,
-// simplified to {args.tol_px:g} px and clipped to its {args.radius_px} px radius, so the
+// simplified to {" / ".join(f"{t:g}" for t in args.tol_px)} px and clipped to its {args.radius_px} px radius, so the
 // firmware only ever plots pixels.
 //
 //   home    {args.lat:g}, {args.lon:g}
@@ -402,7 +590,8 @@ def emit_c(path, scales, args, counts):
 // Lines [kScaleStart[s], kScaleStart[s + 1]) belong to kRangeNm[s].
 //
 // kLineLand[i] says which side of line i the land is on: +1 to the left of the
-// stored point order, -1 to the right. OSM coastline ways carry land on their
+// stored point order, -1 to the right, 0 for no shading at all (the coarse
+// ranges, where the parallels would smear). OSM coastline ways carry land on their
 // left, and projecting east/north onto x/-y keeps that handedness, so it is +1
 // throughout here; the array is per line because a source that does not follow
 // the convention can reverse individual ways.
@@ -461,7 +650,10 @@ def main():
     p.add_argument("--lat", type=float, default=-33.8688)
     p.add_argument("--lon", type=float, default=151.2093)
     p.add_argument("--ranges", default="5,10,25,50", help="the radar's ranges in nm, smallest first")
-    p.add_argument("--tol-px", type=float, default=1.0, help="simplification tolerance in scope pixels")
+    p.add_argument("--tol-px", default="1.0",
+                   help="simplification tolerance in scope pixels: one value, "
+                        "or one per range (e.g. 1,1,1.4,2) — coarse ranges need "
+                        "more, or a harbour two pixels wide turns to smear")
     p.add_argument("--scope", type=int, default=320)
     p.add_argument("--radius-px", type=int, default=150, help="kScopeR")
     p.add_argument("--source", default="osm", choices=("osm", "ne"),
@@ -474,12 +666,32 @@ def main():
                    help="which side of the ways the land is on; OSM coastlines are 'left'")
     p.add_argument("--line-spacing", type=int, default=2,
                    help="pixels between the landward parallels")
+    p.add_argument("--shade-ranges", default="5,10",
+                   help="ranges that get the landward shading; at 25 nm and out "
+                        "the parallels are kilometres apart and smear the harbour")
     p.add_argument("--line-count", type=int, default=3,
                    help="number of landward parallels; 0 turns the shading off")
+    p.add_argument("--skip-relation", type=int, action="append", metavar="ID",
+                   help="water relation id to ignore (default 1252425, the "
+                        "'Sydney Harbour' polygon traced on council boundaries)")
+    p.add_argument("--no-harbours", action="store_true",
+                   help="coastline only; leaves Sydney Harbour and the other "
+                        "water-polygon inlets off the scope")
+    p.add_argument("--max-segment-nm", type=float, default=0.324,
+                   help="harbour rings are cut at segments longer than this "
+                        "(metres: 600) — those are closure chords across a mouth")
     p.add_argument("--no-preview", action="store_true")
     args = p.parse_args()
 
     args.ranges = [float(r) for r in args.ranges.split(",")]
+    args.shade_ranges = [float(r) for r in str(args.shade_ranges).split(",")]
+    args.tol_px = [float(t) for t in str(args.tol_px).split(",")]
+    if len(args.tol_px) == 1:
+        args.tol_px *= len(args.ranges)
+    if len(args.tol_px) != len(args.ranges):
+        sys.exit("--tol-px needs one value or one per --ranges entry")
+    if args.skip_relation is None:
+        args.skip_relation = [1252425]
     args.land_side = 1 if args.land_side == "left" else -1
 
     if args.source == "ne":
@@ -489,32 +701,65 @@ def main():
     else:
         src = lines_from_osm(fetch_osm(args.lat, args.lon, max(args.ranges), args.cache))
 
-    raw = []
-    for line in src:
+    def project(line):
         pts = []
         for lat, lon in line:
             dist, brg = range_bearing(args.lat, args.lon, lat, lon)
             pts.append((dist * math.sin(brg * DEG), dist * math.cos(brg * DEG)))
-        raw.append(pts)
+        return pts
+
+    raw = [project(line) for line in src]
+
+    water = []
+    if args.source == "osm" and not args.no_harbours:
+        rings = harbour_rings(fetch_water(args.lat, args.lon, max(args.ranges), args.cache),
+                              set(args.skip_relation))
+        for ring in rings:
+            pts = project(ring)
+            if ring_area(pts) < 0:  # store every ring with the water on its left
+                pts.reverse()
+            water.extend(split_long(pts, args.max_segment_nm))
+        if water:
+            before = len(raw)
+            raw = [w for w in raw if inside_fraction(w, water) < 0.5]
+            print(f"  water    {len(water)} shore lines; dropped "
+                  f"{before - len(raw)} coastline ways that run through water")
 
     scales, summary = [], []
-    for r in args.ranges:
+    for r, tol_px in zip(args.ranges, args.tol_px):
         scale = args.radius_px / r
-        kept = []
+        coast, shore = [], []
         for pts in raw:
             if all(math.hypot(*p) > r * 1.05 for p in pts):
                 continue
-            kept.extend(clip_circle(douglas_peucker(pts, args.tol_px / scale), r))
-        lines = to_pixels(join_lines(kept), scale)
-        scales.append({"range": r, "lines": lines, "sides": [args.land_side] * len(lines)})
-        summary.append(f"{r:g} nm {len(lines)} lines {sum(len(l) for l in lines)} points")
+            coast.extend(clip_circle(douglas_peucker(pts, tol_px / scale), r))
+        for pts in water:
+            if all(math.hypot(*p) > r * 1.05 for p in pts):
+                continue
+            shore.extend(clip_circle(douglas_peucker(pts, tol_px / scale), r))
+        coast_lines = to_pixels(join_lines(coast), scale)
+        shore_lines = to_pixels(join_lines(shore), scale)
+        lines = coast_lines + shore_lines
+        # 0 means "no shading here": three parallels six pixels apart are 4 km of
+        # land at 25 nm, so they smear a harbour instead of shading it.
+        shade = any(abs(r - q) < 1e-6 for q in args.shade_ranges)
+        side = args.land_side if shade else 0
+        # Harbour rings are never shaded. Their bays are a few pixels wide, so a
+        # band running inland from both banks fills the water and the port reads
+        # as land — the one thing the coastline is there to prevent.
+        sides = [side] * len(coast_lines) + [0] * len(shore_lines)
+        scales.append({"range": r, "lines": lines, "sides": sides,
+                       "coast": len(coast_lines), "shore": len(shore_lines)})
+        summary.append(f"{r:g} nm {len(lines)} lines ({len(coast_lines)} coast, "
+                       f"{len(shore_lines)} harbour) {sum(len(l) for l in lines)} points")
 
     counts = "; ".join(summary)
     total = emit_c(args.out, scales, args, counts)
     print(f"\n{args.out}: {total} bytes of tables")
     for s in scales:
         n = sum(len(l) for l in s["lines"])
-        print(f"  {s['range']:6g} nm   {len(s['lines']):3d} lines  {n:5d} points")
+        print(f"  {s['range']:6g} nm   {len(s['lines']):3d} lines "
+              f"({s['coast']} coast, {s['shore']} harbour)  {n:5d} points")
 
     if not args.no_preview:
         os.makedirs(args.preview_dir, exist_ok=True)

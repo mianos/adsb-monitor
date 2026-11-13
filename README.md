@@ -100,19 +100,36 @@ curl -o screen.bmp http://adsb.mianos.com/screenshot   # what the display shows 
 
 The land outline is OpenStreetMap coastline (© OpenStreetMap contributors, ODbL),
 cut to what the screen can show and stored in `main/Coastline.h` as four small
-arrays. In all they are 2,502 bytes of flash, and the device only plots pixels
+arrays. In all they are 4,566 bytes of flash, and the device only plots pixels
 from them — no projection, no clipping, no trigonometry:
 
-| Range | Coastline |
-|---|---|
-| 5 nm | 5 lines, 169 points |
-| 10 nm | 3 lines, 245 points |
-| 25 nm | 12 lines, 409 points |
-| 50 nm | 6 lines, 349 points |
+| Range | Coast ways | Harbour rings | Points | Bytes |
+|---|---|---|---|---|
+| 5 nm | 5 | 9 | 420 | 910 |
+| 10 nm | 3 | 4 | 782 | 1,599 |
+| 25 nm | 22 | 5 | 553 | 1,241 |
+| 50 nm | 13 | 5 | 349 | 788 |
 
 ![The radar at 10 nm with the coastline](docs/screenshot-coast.png)
 
-The land side of the coast is shaded with two lines running parallel to the shore,
+Sydney Harbour is on the scope because it is fetched from a second source. OSM
+does not put every inlet on the coastline: Port Jackson, Middle Harbour, North
+Harbour, Broken Bay and Pittwater are `natural=water`/`water=harbour` polygons,
+and the coastline runs straight across their mouths in three-point ways. A
+coastline-only bake shows the open sea and nothing else — which is what the
+radar showed before this. `coastgen.py` now fetches the harbour polygons as well
+and draws their outer rings as shore, drops the coastline ways that lie mostly
+inside that water (the crude closure ways, which is what keeps a mouth an
+opening rather than a bar), and cuts a ring where it takes a segment over 600 m,
+since those are the same closure chords.
+
+OSM carries more than one polygon for Port Jackson. The detailed one is
+`15522136`; `1252425` is an older "Sydney Harbour" outline traced on council
+boundaries, and drawing it too puts straight lines through the city, so it is
+skipped by id (`--skip-relation`). Where two polygons cover the same water the
+smaller one is dropped automatically.
+
+The land side of the ocean coast is shaded with two lines running parallel to the shore,
 2 and 4 pixels inland, the shoreline itself making the third. Each parallel is a
 step darker outward so the band thins into the interior instead of ending on a hard
 edge, and the whole lot sits well below the shoreline so the coast itself reads as
@@ -128,29 +145,43 @@ chart ink along its own landward normal, and a line whose offset would reach pas
 is skipped — the measure is minimum-filtered over neighbouring segments so lines
 drop out over a stretch of feature rather than stippling, and the innermost line is
 never dropped, so every creek keeps its own edge.
+Harbour rings are never shaded, at any range: a harbour bay is two to six pixels
+wide, so a band running inland from both banks fills the water and the port reads
+as land — the whole point of drawing it is to have it read as water.
+
+The shading is on at 5 and 10 nm only. Three parallels six pixels apart are 0.4 km
+of land at 5 nm, which is engraving, and 4 km at 50 nm, where it fills the space
+between one harbour peninsula and the next and turns the inlet into a smear; at
+25 and 50 nm the tables therefore carry a side of `0`, which means draw the shore
+and shade nothing. `--shade-ranges` picks which ranges get it.
+
 The four greys were judged on the panel at screen brightness 100.
 They are not stored: they are derived while the line is drawn, from the same pixel
 walk. Levels run inward out, each leaving any pixel that already carries ink, so a
 near line beats a far one and nothing eats the shore; the coast is repainted over
 the top to close the gaps. The tables therefore carry only one byte per line
 (`kLineLand`) saying which side the land is on. OSM coastline ways carry land on their left, and projecting them to
-the scope keeps that, so the byte is `+1` throughout.
+the scope keeps that, so coast lines are `+1`. Harbour rings carry `0`, as do all
+lines at 25 and 50 nm: that means draw the shore and shade nothing.
 
 The data is generated for one location and those four ranges, because each range
 is simplified to a pixel of that scale. To move the radar, or to use other
 ranges:
 
 ```sh
-./tools/coastgen.py --lat -33.9200 --lon 151.1998 --ranges 5,10,25,50
+./tools/coastgen.py --lat -33.9200194 --lon 151.1998104 --ranges 5,10,25,50 --tol-px 1,1,1.4,2
 ./build.sh flash
 ```
+
+`--tol-px` takes one value for all ranges or one per range; the coarse ranges
+need more, or a harbour two pixels wide turns to smear. `--no-harbours` goes
+back to coastline only, and `--skip-relation ID` drops a water polygon by id.
 
 Each run writes the header and a preview PNG per range into `docs/`, so the
 result can be looked at before it is flashed. `--line-spacing` sets the gap between
 the parallels and `--line-count` how many of them there are — the defaults read as a
 faint graded band, a larger spacing spreads it, 0 lines turns the shading off — and
-`--land-side right`
-flips it for a source that stores coast with the land on the other side. If the
+`--land-side right` flips it for a source that stores coast with the land on the other side. If the
 location in the settings is not the one the data was cut for, the coastline is
 not drawn at all rather than drawn in the wrong place. `--tol-px` trades detail
 for size: 0.75 is sharper, 2 is coarser and smaller.

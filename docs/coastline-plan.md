@@ -5,6 +5,12 @@ Status: shipped and verified on the device. `tools/coastgen.py` generates
 updated over the air to the radar, which is running it. Numbers below are
 measured; the per-range byte counts are for the current table.
 
+The first version drew only the OSM coastline, and the OSM coastline in Sydney
+skips the harbour — Sydney Harbour, Middle Harbour and Broken Bay are water
+polygons cut straight across their mouths. The radar showed the ocean shore and
+no harbour at any range. That is fixed (see "Harbours" below); the table now
+carries both sources.
+
 ![The radar with the coastline, at 10 nm](screenshot-coast.png)
 
 This is the real device: the radar at 10 nm, its home near Sydney Airport, the
@@ -16,20 +22,20 @@ blips.
 Four fixed ranges, one small array of line data per range, all in flash. No
 filesystem, no partition change, no mounting, no trigonometry on the device.
 
-| Range | Coastline | Bytes |
-|---|---|---|
-| 5 nm | 5 lines, 169 points | 363 |
-| 10 nm | 3 lines, 245 points | 505 |
-| 25 nm | 12 lines, 409 points | 878 |
-| 50 nm | 6 lines, 349 points | 728 |
-| | tables | **2,502 in all** |
+| Range | Coast + harbour lines | Points | Bytes |
+|---|---|---|---|
+| 5 nm | 5 + 9 | 420 | 910 |
+| 10 nm | 3 + 4 | 782 | 1,599 |
+| 25 nm | 22 + 5 | 553 | 1,241 |
+| 50 nm | 13 + 5 | 349 | 788 |
+| | | | **4,566 in all** |
 
-The extra 26 bytes over the plain outline is one `kLineLand` flag per line: which
-side of that line the land is on.
+The extra byte over the plain outline is one `kLineLand` flag per line: which side
+of that line the land is on, or `0` for a range the shading is off on.
 
 For comparison: one 320×320 RGB565 background image is 204,800 bytes, so the
-whole coastline is 1.2% of a single screen buffer. `tools/coastgen.py`
-regenerates the header in under a second from the cached OSM extract.
+whole coastline is 2.2% of a single screen buffer. `tools/coastgen.py`
+regenerates the header in about five seconds from the cached OSM extract.
 
 Each scale is its own projection. The 25 nm outline carries 409 points because a
 pixel is 300 m there; the 50 nm outline carries 349 over four times the area
@@ -196,43 +202,92 @@ convention, and projecting east/north onto the scope's x/−y keeps that handedn
 a land/sea ray cast rather than by eye). `--land-side right` exists for a source
 that does otherwise.
 
-Rendered at every range, the parallels are checked at the pixel level against the
-host harness, which replicates the offsets from the same tables and compares the
-excised coastline against the capture pixel for pixel: at 10 nm 854 of 899 mask
-pixels are painted and none is painted that the mask does not predict. The land
-side was verified by casting a ray east from each parallel's point through the OSM
-extract and counting crossings: 96% of points land on land at 5 nm, 83% at 10, 78%
-at 25 and 82% at 50, against 13–27% for the mirrored side — the misses are points
-that fall into the harbour and Botany Bay, where water is enclosed by the coast and
-the parity test calls it land. Coverage is total: at 10 nm every one of the 854
-drawn coast pixels has shade within 2 px, no coast pixel is left wearing a shade or
-stranded on its own, and in the Cooks River box the two outer levels fall from 103
-to 62 and 112 to 29 shade pixels while the light line over the same stretch does
-not move at all.
+Coverage is total: at 10 nm every one of the 2,497 coast pixels has shade within
+2 px, and the three levels together are 5,065 pixels. That figure was 854 of 899
+before the harbour was in the table, when the 10 nm disc held only three coast ways.
+
+The land side of the *coastline* was verified by casting a ray east from each
+parallel's point through the OSM extract and counting crossings: 96% of points land
+on land at 5 nm, 83% at 10, 78% at 25 and 82% at 50, against 13–27% for the mirrored
+side — the misses are points that fall into the harbour and Botany Bay, where water
+is enclosed by the coast and the parity test calls it land.
+
+The side of a harbour ring does not matter, because rings are not shaded: that
+paragraph measured a version that did, and 7 of 1,125 tips were in water then
+(0.6%, all on the shoreline where a pixel straddles the edge). With the shading
+off the harbour reads as water on the panel, which is the property worth testing:
+switch `coast` off and back on and the black bays of the port fill in.
+
+## Harbours
+
+The first version of this only asked Overpass for `way["natural"="coastline"]`, and
+the radar showed no Sydney Harbour at any range. The cause is in OSM, not in the
+table: Sydney's harbour shoreline is not coastline. Port Jackson is relation
+15522136 (`natural=water`, `water=harbour`), and Middle Harbour, North Harbour,
+Broken Bay and Pittwater are separate ones. Where a water polygon takes over, the
+coastline does not go into the inlet at all — it closes across the mouth with a
+crude way of three points, so at the Heads the coastline runs from the inner north
+shore straight out to sea. A coastline-only bake therefore draws the open shore and
+nothing inside the heads, which reads as a harbour that is not there.
+
+The generator now fetches `relation["natural"="water"]["water"="harbour"]` for the
+same bounding box, assembles each relation's outer member ways into rings, and
+draws those rings as shore in the water colour. Three details make it look right:
+
+- **Drop the coastline ways that run through the water.** A way with more than half
+  its sampled length inside a harbour polygon is a closure way, not shore; two of
+  them cover the Heads, 39 in all over the four harbour systems. Dropping them is
+  what leaves the mouth an opening rather than a bar.
+- **Cut the ring at any segment over 600 m.** The polygons are closed with the same
+  crude ways, so the rings carry the same chords; every other segment in the Port
+  Jackson ring is about 10 m, and only two reach past 600 m.
+- **Skip relation 1252425.** It is an older "Sydney Harbour" polygon traced on
+  council boundaries — its own OSM note says so — and drawing it as well puts
+  straight lines through the city. `--skip-relation` names it; any two polygons
+  that cover the same water are separated automatically by sampling one against the
+  other.
+
+The rings are **not** shaded, at any range. This was the second thing that went
+wrong: shading them is cartographically correct — the land round a harbour bay is
+land — but a bay is two to six pixels across, so three parallels running inland
+from each bank fill the water, and at 10 nm the port came out as solid land. The
+device showed a thicket where the harbour should be, which is a worse result than
+not drawing it. Harbour lines therefore carry `kLineLand = 0`, and the water they
+enclose stays black. The ocean coast keeps its band.
+
+The four harbours add 2,064 bytes to the tables and turn a scope with a bare ocean
+shore into a map of the port.
 
 ## The generator
 
 ```sh
-./tools/coastgen.py --ranges 5,10,25,50 --lat -33.8688 --lon 151.2093
+./tools/coastgen.py --ranges 5,10,25,50 --lat -33.9200194 --lon 151.1998104 --tol-px 1,1,1.4,2
 ```
 
 - Standard library only — the projection, Douglas–Peucker, circle clipping and
   the PNG previews are all hand-rolled, because this machine's Python has no
   numpy or shapely.
 - OSM coastline from Overpass, cached in `tools/.cache/` so changing the ranges
-  or the tolerance does not refetch. `--source ne` uses a Natural Earth GeoJSON
-  instead: public domain, no attribution, but far too coarse above 25 nm.
+  or the tolerance does not refetch, and the harbour polygons cached next to it
+  under a `.water.json` key. Overpass 502s often enough that each query is tried
+  on two mirrors twice before giving up. `--source ne` uses a Natural Earth
+  GeoJSON instead: public domain, no attribution, but far too coarse above 25 nm
+  and it has no harbours, so `--no-harbours` is implied.
 - Join the ways first. OSM splits the coast every few kilometres; left alone the
   25 nm disc is 295 line fragments, and joining takes it to 8. That alone is
   most of the size saving.
-- Simplify to `--tol-px` (default 1 px) *at each range*, clip to the disc, round
-  to whole pixels, then encode: one absolute start per line and int8 steps.
+- Simplify to `--tol-px` *at each range*, clip to the disc, round to whole
+  pixels, then encode: one absolute start per line and int8 steps. `--tol-px`
+  takes one value or one per range — 1,1,1.4,2 here — because a harbour two pixels
+  wide at 50 nm aliases into a smear at a tolerance meant for 5 nm.
 - Emits `main/Coastline.h` and one preview PNG per range in `docs/`, so the data
   can be looked at before it is flashed.
 
 `--ranges` is the only thing to change if 5/10/25/50 is not the set you want.
 `--tol-px 0.75` costs about 25% more bytes and is sharper; `2` saves about 20%
-and starts to look angular.
+and starts to look angular. `--shade-ranges` picks which ranges get the landward
+parallels (5,10 by default: at 25 nm and out they are kilometres apart and fill the
+space between harbour peninsulas), and `--no-harbours` goes back to coastline only.
 
 ## What was built
 
@@ -273,6 +328,11 @@ and starts to look angular.
   or left isolated (0 / 0 / 0 beyond the ~10 that the ring and markers already
   cause); the lightest parallel must peak at 2 px from the shore, the mid at 4 and
   the dark at 6; and every drawn coast pixel must have shade within 2 px.
+- Check the harbour at each range: 5 and 10 nm must show the branching system, the
+  25 and 50 nm rings a compact inlet, and the Heads must stay an opening rather
+  than a bar. The generated table makes that checkable without a device — the
+  10 nm mouth at (67, −77) is 4 px from the nearest drawn shore, and a table with a
+  closure way left in scores 0.
 - Check the thinning against the same capture: the two outer levels must nearly
   vanish over the rivers and the harbour and be untouched on open water. A box on
   the Cooks River is the standing case — the outer levels fall by roughly a half
@@ -285,12 +345,12 @@ and starts to look angular.
 - **One location.** The points are pixels from the configured home, so moving
   the radar means regenerating; until you do, the header's `kHomeLat`/`kHomeLon`
   make the firmware skip the coastline rather than draw it in the wrong place. This
-  is the real cost of storing pixels instead of lat/lon, and at 2.3 KB a
+  is the real cost of storing pixels instead of lat/lon, and at 4.6 KB a
   regenerate-and-flash is cheap. If the location needs to change often, store
   nm offsets from home and accept ~2× the size plus a projection at draw time.
 - **Four ranges, fixed at build time.** That is the trade that made the arrays
   small. Changing them is one command plus a rebuild.
-- **Denser coastlines cost more.** Sydney gives 2.3 KB; a fjord or archipelago
+- **Denser coastlines cost more.** Sydney gives 4.6 KB; a fjord or archipelago
   can be several times that. The tool prints the totals, and the previews show
   what would be drawn.
 - **OSM is ODbL**, so credit it in the README and on the settings page.

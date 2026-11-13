@@ -732,7 +732,7 @@ void plotLine(int x0, int y0, int x1, int y1, uint16_t colour) {
 // Room test scratch for drawCoast, one entry per coast segment of the range being
 // drawn. kMaxSegments is a little over the worst range's segment count, and the
 // room cap is how far inland the furthest line ever needs to reach.
-constexpr int kMaxSegments = 512;
+constexpr int kMaxSegments = 1024;  // the harbour put 10 nm at 775 segments
 constexpr int kShadeRoom = coast::kLineSpacing * (coast::kLineCount - 1) + 1;
 uint8_t s_room[kMaxSegments];
 uint8_t s_roomSmooth[kMaxSegments];
@@ -789,6 +789,7 @@ void drawCoast(int scale) {
     // y runs down the scope, so the left of the walk — where the land is — is
     // (dy, -dx).
     const float side = static_cast<float>(coast::kLineLand[i]);
+    if (side == 0.0f) return false;  // 0: no shading on this line
     ux = side * dy / len;
     uy = -side * dx / len;
     return true;

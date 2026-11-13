@@ -181,6 +181,14 @@ Notes:
 - For your own receiver, point `local` at its readsb `aircraft.json`, for example
   `http://192.168.1.50/data/aircraft.json`. Aircraft outside your radius are dropped.
 - HTTPS certificates are checked against the built-in CA bundle.
+- Requests ask for `Accept-Encoding: gzip` and inflate the answer on the board
+  (ROM `tinfl`, so no flash cost). The aircraft JSON is the same twenty-odd keys
+  over and over, so it compresses to about a quarter: at 25 nm that is 6.4 KB off
+  the network per poll instead of 23 KB, roughly 4.4 MB an hour rather than 17.
+  A provider that ignores the header, or answers with a body that is not exactly
+  one gzip member, just gets parsed uncompressed. `/healthz` reports `wire_bytes`
+  and `json_bytes` for the last poll so the difference is visible without a
+  packet capture.
 - Saving is refused if the JSON is invalid, an entry has no `url`, or the chosen
   provider isn't in the table.
 - Headers, including API keys, are stored on the board and shown to anyone on your

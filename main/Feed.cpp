@@ -10,6 +10,7 @@
 #include "cJSON.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
+#include "miniz.h"   // ROM tinfl: the inflate half of gzip, with no flash cost
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -19,8 +20,13 @@ namespace feed {
 namespace {
 
 constexpr char TAG[] = "feed";
-// About 470 bytes per aircraft; 1MB is well past the busiest 250 nm circle.
-constexpr size_t kMaxBody = 1024 * 1024;
+// About 470 bytes per aircraft, so 256 KB is four times the busiest circle this
+// radar can ask for and still far short of anything the 8 MB of PSRAM minds.
+constexpr size_t kMaxBody = 256 * 1024;   // decompressed JSON
+// The wire cap is well under it: gzip runs about 0.27 on this feed, so 128 KB of
+// it still covers the largest radius four times over. Capping the packed side
+// separately is what stops a decompression bomb reaching the parse.
+constexpr size_t kMaxPacked = 128 * 1024;
 constexpr int kMinPollS = 1;  // a local receiver updates every second
 
 std::mutex s_mutex;
@@ -34,6 +40,8 @@ Status s_status;
 
 struct Body {
   std::string data;
+  size_t wire = 0;     // body bytes as they arrived
+  bool gzip = false;   // the server answered with content-encoding: gzip
   bool overflow = false;
   std::string rateLimit;
   int rateRemaining = -1;
@@ -53,13 +61,15 @@ esp_err_t onHttpEvent(esp_http_client_event_t* evt) {
     if (strcasecmp(evt->header_key, "x-ratelimit-limit") == 0) body->rateLimit = evt->header_value;
     if (strcasecmp(evt->header_key, "x-ratelimit-remaining") == 0) body->rateRemaining = headerInt(evt->header_value);
     if (strcasecmp(evt->header_key, "retry-after") == 0) body->retryAfterS = headerInt(evt->header_value);
+    if (strcasecmp(evt->header_key, "content-encoding") == 0) body->gzip = strcasestr(evt->header_value, "gzip") != nullptr;
     return ESP_OK;
   }
   if (evt->event_id != HTTP_EVENT_ON_DATA) return ESP_OK;
-  if (body->data.size() + evt->data_len > kMaxBody) {
+  if (body->data.size() + evt->data_len > (body->gzip ? kMaxPacked : kMaxBody)) {
     body->overflow = true;
     return ESP_FAIL;
   }
+  body->wire += static_cast<size_t>(evt->data_len);
   body->data.append(static_cast<const char*>(evt->data), evt->data_len);
   return ESP_OK;
 }
@@ -77,6 +87,10 @@ bool httpGet(const std::string& url, const Config& feedCfg, Body& body, int& sta
   esp_http_client_handle_t client = esp_http_client_init(&cfg);
   if (!client) return false;
   esp_http_client_set_header(client, "User-Agent", "adsb-monitor/1 (esp32)");
+  // The public feeds all sit behind Cloudflare and honour this; the aircraft JSON
+  // is a repetition of twenty-odd keys, so it packs to about a quarter. A server
+  // that ignores it just answers in the clear and nothing else changes.
+  esp_http_client_set_header(client, "Accept-Encoding", "gzip");
   for (const auto& [name, value] : feedCfg.headers) {
     esp_http_client_set_header(client, name.c_str(), value.c_str());
   }
@@ -159,10 +173,68 @@ std::string buildUrl(const Config& cfg) {
   return url;
 }
 
+// Skip a gzip member's header, the way RFC 1952 lays it out: a fixed ten bytes,
+// then the extra field, name and comment if their flags are set, then an optional
+// header CRC. Returns false on anything that is not a single gzip member, which
+// covers an uncompressed body and a multi-member stream alike.
+bool deflateSpan(const std::string& in, size_t& start, size_t& len) {
+  const auto* p = reinterpret_cast<const uint8_t*>(in.data());
+  if (in.size() < 18 || p[0] != 0x1f || p[1] != 0x8b || p[2] != 8) return false;
+  const uint8_t flags = p[3];
+  if (flags & 0x04) {  // FEXTRA
+    if (in.size() < 12) return false;
+    const size_t xlen = p[10] | (p[11] << 8);
+    start = 12 + xlen;
+  } else {
+    start = 10;
+  }
+  if (flags & 0x08) {  // FNAME
+    while (start < in.size() && in[start]) ++start;
+    ++start;
+  }
+  if (flags & 0x10) {  // FCOMMENT
+    while (start < in.size() && in[start]) ++start;
+    ++start;
+  }
+  if (flags & 0x02) start += 2;  // FHCRC
+  if (start + 8 > in.size()) return false;  // the trailing CRC32 and ISIZE
+  len = in.size() - start - 8;
+  return true;
+}
+
+// Inflate in place. The output buffer comes from PSRAM (malloc routes anything
+// this size there), and the cap is the decompressed body limit rather than the
+// packed one, so a bomb cannot get past the parse either.
+bool gunzip(Body& body) {
+  size_t start = 0, len = 0;
+  if (!deflateSpan(body.data, start, len)) {
+    ESP_LOGW(TAG, "content-encoding says gzip but the body is not one member");
+    return false;
+  }
+  std::string out;
+  out.resize(kMaxBody);
+  const size_t written = tinfl_decompress_mem_to_mem(
+      &out[0], out.size(), body.data.data() + start, len, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+  if (written == TINFL_DECOMPRESS_MEM_TO_MEM_FAILED) {
+    ESP_LOGW(TAG, "gunzip failed on %u packed bytes", static_cast<unsigned>(len));
+    return false;
+  }
+  out.resize(written);
+  body.data.swap(out);
+  return true;
+}
+
+void setJsonBytes(size_t n) {
+  std::lock_guard<std::mutex> g(s_mutex);
+  s_status.jsonBytes = static_cast<int>(n);
+}
+
 void recordFetch(const Body& body, int httpStatus, int64_t startUs) {
   std::lock_guard<std::mutex> g(s_mutex);
   s_status.httpStatus = httpStatus;
   s_status.fetchMs = static_cast<int>((esp_timer_get_time() - startUs) / 1000);
+  s_status.wireBytes = static_cast<int>(body.wire);
+  s_status.jsonBytes = static_cast<int>(body.data.size());
   s_status.rateLimit = body.rateLimit;
   s_status.rateRemaining = body.rateRemaining;
   s_status.retryAfterS = body.retryAfterS;
@@ -184,6 +256,11 @@ bool poll(const Config& cfg, std::string& error, int& retryAfterS) {
     error = cfg.provider + " HTTP " + std::to_string(status);
     return false;
   }
+  if (body.gzip && !gunzip(body)) {
+    error = "bad gzip from " + cfg.provider;
+    return false;
+  }
+  setJsonBytes(body.data.size());  // recordFetch ran before the inflate
 
   cJSON* root = cJSON_ParseWithLength(body.data.data(), body.data.size());
   if (!root) {
@@ -205,7 +282,10 @@ bool poll(const Config& cfg, std::string& error, int& retryAfterS) {
   std::sort(snap->aircraft.begin(), snap->aircraft.end(),
             [](const Aircraft& x, const Aircraft& y) { return x.distNm < y.distNm; });
 
-  ESP_LOGI(TAG, "%u aircraft, %u bytes in %lld ms", static_cast<unsigned>(snap->aircraft.size()),
+  // Wire bytes as well as JSON bytes, so the log shows what the compression is
+  // actually saving without a packet capture.
+  ESP_LOGI(TAG, "%u aircraft, %u bytes on the wire for %u of JSON in %lld ms",
+           static_cast<unsigned>(snap->aircraft.size()), static_cast<unsigned>(body.wire),
            static_cast<unsigned>(body.data.size()), (esp_timer_get_time() - start) / 1000);
   std::lock_guard<std::mutex> g(s_mutex);
   s_latest = std::move(snap);
@@ -284,7 +364,9 @@ void start(const Config& cfg) {
     s_cfg = cfg;
   }
   // TLS handshakes need a deep stack; mbedTLS buffers themselves go to PSRAM.
-  xTaskCreatePinnedToCore(task, "feed", 12 * 1024, nullptr, 3, &s_task, 0);
+  // 24 KB: tinfl_decompress_mem_to_mem() puts an 11 KB decompressor on the stack,
+  // and it runs three frames deep under esp_http_client's event callback.
+  xTaskCreatePinnedToCore(task, "feed", 24 * 1024, nullptr, 3, &s_task, 0);
 }
 
 void configure(const Config& cfg) {

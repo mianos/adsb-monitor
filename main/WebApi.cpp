@@ -112,6 +112,8 @@ void WebApi::populate_healthz_fields(WebContext*, JsonWrapper& json) {
   const feed::Status fs = feed::status();
   json.AddItem("http_status", fs.httpStatus);
   json.AddItem("fetch_ms", fs.fetchMs);
+  json.AddItem("wire_bytes", fs.wireBytes);
+  json.AddItem("json_bytes", fs.jsonBytes);
   json.AddItem("last_ok_age_s",
                fs.lastOkUs ? static_cast<int>((esp_timer_get_time() - fs.lastOkUs) / 1000000) : -1);
   if (!fs.rateLimit.empty()) json.AddItem("ratelimit_limit", fs.rateLimit);

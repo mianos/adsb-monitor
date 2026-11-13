@@ -65,6 +65,8 @@ std::string provider();   // name of the provider being polled
 struct Status {
   int httpStatus = 0;     // 0 if no response
   int fetchMs = -1;       // how long the request took
+  int wireBytes = -1;     // body bytes off the network, before inflate
+  int jsonBytes = -1;     // body bytes handed to the parser, after inflate
   int64_t lastOkUs = 0;   // esp_timer time of the last good poll, 0 if none
   std::string rateLimit;  // x-ratelimit-limit as sent, e.g. "60;w=60, 500;w=86400"
   int rateRemaining = -1; // x-ratelimit-remaining, -1 if not sent

@@ -241,31 +241,8 @@ def write_png(path, px, w, h):
         f.write(png)
 
 
-def contours(lines, sides, spacing, count):
-    """The landward parallels for one range, as (level, x0, y0, x1, y1) in pixels.
-
-    Mirrors drawCoast() in Ui.cpp: the level-th line is spacing * (level + 1)
-    pixels inland of the shore and is painted in shades[level], so the band goes
-    light at the shore and dark inland. `sides` is kLineLand — the land is on
-    that side of the stored point order.
-    """
-    out = []
-    for line, side in zip(lines, sides):
-        for (x0, y0), (x1, y1) in zip(line, line[1:]):
-            dx, dy = x1 - x0, y1 - y0
-            seg = math.hypot(dx, dy)
-            if seg == 0:
-                continue
-            ux, uy = side * dy / seg, -side * dx / seg  # landward, one pixel long
-            for level in range(count):
-                d = spacing * (level + 1)
-                ox, oy = iround(d * ux), iround(d * uy)
-                out.append((level, x0 + ox, y0 + oy, x1 + ox, y1 + oy))
-    return out
-
-
 def iround(v):
-    """C's lroundf: half away from zero, not Python's banker's rounding."""
+    """C++ lround: nearest integer, halves away from zero."""
     return int(math.floor(v + 0.5)) if v >= 0 else -int(math.floor(-v + 0.5))
 
 
@@ -309,18 +286,62 @@ def preview(lines, sides, args, path):
     for y in range(cy - args.radius_px, cy + args.radius_px):
         if 0 <= y < h:
             px[y * w + cx] = ring
-    # Parallels first, shoreline last: a line set back from one bay runs across
-    # the shore of the next, so drawing it in place would punch a hole in the
-    # coast. Farthest line first, then inward, so an overlap darkens inward the
-    # way the device's own order does.
-    marks = contours(lines, sides, args.line_spacing, args.line_count)
-    for level in reversed(range(args.line_count)):
-        for lv, x0, y0, x1, y1 in marks:
-            if lv == level:
-                bresenham(px, w, x0, y0, x1, y1, cx, cy, shades[level])
+
+    ink = set(shades) | {coast}
+
+    def inked(X, Y):
+        return 0 <= X < w and 0 <= Y < h and px[Y * w + X] in ink
+
+    def paint(x0, y0, x1, y1, colour):
+        bresenham(px, w, x0, y0, x1, y1, cx, cy, colour)
+
+    def paint_over(x0, y0, x1, y1, colour):
+        bresenham(px, w, x0, y0, x1, y1, cx, cy,
+                  lambda X, Y: px[Y * w + X] if inked(X, Y) else colour)
+
+    # Segments in the order the device walks them, so the room array indexes the
+    # same way there and here.
+    segs = []
+    for line, side in zip(lines, sides):
+        for (x0, y0), (x1, y1) in zip(line, line[1:]):
+            dx, dy = x1 - x0, y1 - y0
+            seg = math.hypot(dx, dy)
+            ux, uy = (side * dy / seg, -side * dx / seg) if seg else (0.0, 0.0)
+            segs.append((ux, uy, x0, y0, x1, y1))
+
+    # Shore first, because the room test measures against it.
     for line in lines:
         for (x0, y0), (x1, y1) in zip(line, line[1:]):
-            bresenham(px, w, x0, y0, x1, y1, cx, cy, coast)
+            paint(x0, y0, x1, y1, coast)
+
+    cap = args.line_spacing * (max(1, args.line_count) - 1) + 1
+    room = []
+    for ux, uy, x0, y0, x1, y1 in segs:
+        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+        r = cap
+        for d in range(args.line_spacing + 1, cap + args.line_spacing + 1):
+            X, Y = iround(mx + ux * d), iround(my + uy * d)
+            if not (0 <= cx + X < w and 0 <= cy + Y < h):
+                break
+            if inked(cx + X, cy + Y):
+                r = d - args.line_spacing
+                break
+        room.append(r)
+    # Minimum over each segment and its neighbours, so levels drop out over a
+    # stretch of feature instead of stippling segment by segment.
+    room = [min(room[max(0, i - 1):i + 2]) for i in range(len(room))]
+
+    for level in range(args.line_count):
+        off = args.line_spacing * (level + 1)
+        need = off - args.line_spacing
+        for (ux, uy, x0, y0, x1, y1), r in zip(segs, room):
+            if r < need:
+                continue
+            ox, oy = iround(off * ux), iround(off * uy)
+            paint_over(x0 + ox, y0 + oy, x1 + ox, y1 + oy, shades[level])
+    for line in lines:
+        for (x0, y0), (x1, y1) in zip(line, line[1:]):
+            paint(x0, y0, x1, y1, coast)
     write_png(path, px, w, h)
 
 

@@ -164,13 +164,24 @@ coast pixel — but three continuous lines beside a bright shore read as clutter
 unless their own weight is low, and at the old brightness the band competed with
 the shore instead of receding behind it.
 
-The ramp is what stops the band ending on a line of its own. Drawn
-furthest-first, the darkest line is laid down before the lighter ones and the
-shore last of all, so a near line always wins over a far one and the order can
-never invert; the coastline itself goes down after everything, so the parallels
-can never punch through it. The coast still cuts back the parallels in a creek
-narrower than twice the spacing, which is the right result — the shading thins
-into the creek instead of crossing it.
+The parallels thin out where the water is narrow. Three lines need room, and this
+harbour has rivers four pixels across: a line set six back from one bank is already
+on the other, so the band folds back over itself and reads as a smear rather than
+as tone. Every segment therefore measures the first chart ink along its own
+landward normal, and a level whose offset would reach past that is dropped. The
+measure is minimum-filtered over each segment and its two neighbours so a level
+drops out over a stretch of feature instead of stippling segment by segment, and
+the innermost line has a requirement of zero, so it is never dropped and every
+creek keeps its own edge. The measure is capped at the furthest offset, and the
+edge of the canvas counts as free: clipping is what ends it there, not water.
+
+Ordering follows from the measure. The shore is drawn first, because the room test
+has to measure against it, then the levels run inward out, each leaving any pixel
+that already carries ink so a near line beats a far one and nothing can eat the
+coast; the shore is repainted at the end to close the gaps where a skipped pixel
+grazed it. The coast still cuts back the parallels in a creek narrower than twice
+the spacing, which is the right result — the shading thins into the creek instead
+of crossing it.
 
 Beyond that they are derived, not stored. Baking them would have cost a byte per
 parallel per point and roughly tripled the tables, for geometry that is already
@@ -187,15 +198,17 @@ that does otherwise.
 
 Rendered at every range, the parallels are checked at the pixel level against the
 host harness, which replicates the offsets from the same tables and compares the
-excised coastline against the capture pixel for pixel: at 10 nm 822 of 899 mask
+excised coastline against the capture pixel for pixel: at 10 nm 854 of 899 mask
 pixels are painted and none is painted that the mask does not predict. The land
 side was verified by casting a ray east from each parallel's point through the OSM
 extract and counting crossings: 96% of points land on land at 5 nm, 83% at 10, 78%
 at 25 and 82% at 50, against 13–27% for the mirrored side — the misses are points
 that fall into the harbour and Botany Bay, where water is enclosed by the coast and
-the parity test calls it land. Coverage is total: at 10 nm every one of the 839
-drawn coast pixels has shade within 2 px, and no coast pixel is left wearing a
-shade or stranded on its own.
+the parity test calls it land. Coverage is total: at 10 nm every one of the 854
+drawn coast pixels has shade within 2 px, no coast pixel is left wearing a shade or
+stranded on its own, and in the Cooks River box the two outer levels fall from 103
+to 62 and 112 to 29 shade pixels while the light line over the same stretch does
+not move at all.
 
 ## The generator
 
@@ -260,6 +273,12 @@ and starts to look angular.
   or left isolated (0 / 0 / 0 beyond the ~10 that the ring and markers already
   cause); the lightest parallel must peak at 2 px from the shore, the mid at 4 and
   the dark at 6; and every drawn coast pixel must have shade within 2 px.
+- Check the thinning against the same capture: the two outer levels must nearly
+  vanish over the rivers and the harbour and be untouched on open water. A box on
+  the Cooks River is the standing case — the outer levels fall by roughly a half
+  and three quarters there while the light line does not move — and a box on the
+  southern ocean front is the control, where all three survive. If the outer levels
+  disappear on open water the room measure is reading the shore's own pixels.
 
 ## Limits and risks
 

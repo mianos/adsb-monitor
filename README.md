@@ -120,14 +120,20 @@ the brightest line on the map. The shades are deliberately dim — the brightest
 them is only as dark as the old hatched band used to bottom out at — because three
 continuous lines beside a bright shore read as clutter unless their own weight is
 low. Each parallel is placed by offsetting every coast segment along its landward
-normal, so it follows the shore's own bends instead of combing across them, and the
-parallels are laid down furthest-first so the shoreline can never be punched
-through.
+normal, so it follows the shore's own bends instead of combing across them.
+The parallels thin out where the water is narrow. Three lines need room, and a river
+mouth is four pixels across, so a line set six back from one bank is already on the
+other and the band doubles into a smear. Every segment therefore measures the first
+chart ink along its own landward normal, and a line whose offset would reach past it
+is skipped — the measure is minimum-filtered over neighbouring segments so lines
+drop out over a stretch of feature rather than stippling, and the innermost line is
+never dropped, so every creek keeps its own edge.
 The four greys were judged on the panel at screen brightness 100.
 They are not stored: they are derived while the line is drawn, from the same pixel
-walk, and then laid under the shoreline so the coast itself stays continuous. The
-tables therefore carry only one byte per line (`kLineLand`) saying which side the
-land is on. OSM coastline ways carry land on their left, and projecting them to
+walk. Levels run inward out, each leaving any pixel that already carries ink, so a
+near line beats a far one and nothing eats the shore; the coast is repainted over
+the top to close the gaps. The tables therefore carry only one byte per line
+(`kLineLand`) saying which side the land is on. OSM coastline ways carry land on their left, and projecting them to
 the scope keeps that, so the byte is `+1` throughout.
 
 The data is generated for one location and those four ranges, because each range

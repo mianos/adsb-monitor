@@ -729,6 +729,14 @@ void plotLine(int x0, int y0, int x1, int y1, uint16_t colour) {
   walkPixels(x0, y0, x1, y1, [colour](int x, int y) { s_bgPixels[y * kScope + x] = colour; });
 }
 
+// Room test scratch for drawCoast, one entry per coast segment of the range being
+// drawn. kMaxSegments is a little over the worst range's segment count, and the
+// room cap is how far inland the furthest line ever needs to reach.
+constexpr int kMaxSegments = 512;
+constexpr int kShadeRoom = coast::kLineSpacing * (coast::kLineCount - 1) + 1;
+uint8_t s_room[kMaxSegments];
+uint8_t s_roomSmooth[kMaxSegments];
+
 // The coastline for one range, already simplified to this scale and clipped to
 // the window by tools/coastgen.py: a start point per line, then int8 steps.
 //
@@ -738,37 +746,101 @@ void plotLine(int x0, int y0, int x1, int y1, uint16_t colour) {
 // so tone falls away inland instead of stopping on an edge. Which of their two
 // sides the land is on comes from kLineLand, the left of the stored order.
 //
-// The parallels are laid on their own and the shoreline is drawn over them last.
-// On a jagged stretch a line set back from one bay runs across the shore of the
-// next, so drawing it in place would punch holes in the coast and leave the band
-// speckled; underneath, the coast stays continuous and unbroken.
+// Three lines need room. On open water they all fit, but a river mouth is four
+// pixels across and a harbour six, so a line set six back from one bank is
+// already on the other and the band doubles into a smear. Each level is therefore
+// only drawn where the land is actually free that far inland: a segment measures
+// the first chart ink along its own landward normal, and a level whose offset
+// would reach past it is skipped. The measure is taken once per segment and then
+// minimum-filtered over its neighbours, so levels drop out in stretches of feature
+// rather than stippling from one segment to the next, and the innermost line is
+// never dropped — every creek keeps its own edge.
 //
-// Farthest line first: at a pinch — a creek narrower than the band, a headland
-// doubling back — the offset lines overlap, and painting inward like this lets
-// the darker, deeper line win, which is what keeps the shading ordered rather
-// than letting a light line land on top of a dark one.
+// Ordering follows from that. The shore goes down first, because the room test
+// has to measure against it, and then the levels run inward out, each one leaving
+// any pixel that already carries ink, so a near line beats a far one and nothing
+// ever eats the coast. The shore is repainted at the end to close the gaps where a
+// skipped pixel grazed it.
 void drawCoast(int scale) {
   const uint16_t colour = lv_color_to_u16(kCoast);
   static_assert(coast::kLineCount == 3, "kCoastHash needs one shade per parallel");
   uint16_t shades[coast::kLineCount];  // inland ramp, one shade per parallel, lightest first
   for (int i = 0; i < coast::kLineCount; ++i) shades[i] = lv_color_to_u16(kCoastHash[i]);
-  for (int l = coast::kLineCount - 1; l >= 0; --l) {
-    const float off = static_cast<float>(coast::kLineSpacing * (l + 1));
+  const auto inked = [&](uint16_t c) {
+    if (c == colour) return true;
+    for (int i = 0; i < coast::kLineCount; ++i) {
+      if (c == shades[i]) return true;
+    }
+    return false;
+  };
+  const auto plotOver = [&](int x0, int y0, int x1, int y1, uint16_t c) {
+    walkPixels(x0, y0, x1, y1, [&](int x, int y) {
+      uint16_t& p = s_bgPixels[y * kScope + x];
+      if (!inked(p)) p = c;
+    });
+  };
+  // Landward normal of a segment, one pixel long, rounded once for the whole
+  // segment: the lines only have to follow the shore, and a per-pixel normal makes
+  // a diagonal crawl.
+  const auto landward = [&](int i, int x, int y, int nx, int ny, float& ux, float& uy) {
+    const int dx = nx - x, dy = ny - y;
+    const float len = std::sqrt(static_cast<float>(dx * dx + dy * dy));
+    if (len <= 0.0f) return false;
+    // y runs down the scope, so the left of the walk — where the land is — is
+    // (dy, -dx).
+    const float side = static_cast<float>(coast::kLineLand[i]);
+    ux = side * dy / len;
+    uy = -side * dx / len;
+    return true;
+  };
+
+  walkCoast(scale, [&](int, int x, int y, int nx, int ny) { plotLine(x, y, nx, ny, colour); });
+
+  // Free land inland of each segment, in pixels past the first line. Stopping at an
+  // edge of the canvas counts as free: clipping, not the water, ends it there.
+  int segs = 0;
+  walkCoast(scale, [&](int i, int x, int y, int nx, int ny) {
+    if (segs >= kMaxSegments) return;
+    float ux = 0.0f, uy = 0.0f;
+    uint8_t room = static_cast<uint8_t>(kShadeRoom);
+    if (landward(i, x, y, nx, ny, ux, uy)) {
+      const float mx = 0.5f * static_cast<float>(x + nx);
+      const float my = 0.5f * static_cast<float>(y + ny);
+      for (int d = coast::kLineSpacing + 1; d <= kShadeRoom + coast::kLineSpacing; ++d) {
+        const int px = static_cast<int>(lroundf(mx + ux * d));
+        const int py = static_cast<int>(lroundf(my + uy * d));
+        if (px < 0 || px >= kScope || py < 0 || py >= kScope) break;
+        if (inked(s_bgPixels[py * kScope + px])) {
+          room = static_cast<uint8_t>(d - coast::kLineSpacing);
+          break;
+        }
+      }
+    }
+    s_room[segs++] = room;
+  });
+  for (int k = 0; k < segs; ++k) {
+    uint8_t room = s_room[k];
+    if (k > 0) room = std::min(room, s_room[k - 1]);
+    if (k + 1 < segs) room = std::min(room, s_room[k + 1]);
+    s_roomSmooth[k] = room;
+  }
+
+  for (int l = 0; l < coast::kLineCount; ++l) {
+    const int off = coast::kLineSpacing * (l + 1);
+    const int need = off - coast::kLineSpacing;  // free steps needed past the first line
+    int seg = 0;
     walkCoast(scale, [&](int i, int x, int y, int nx, int ny) {
-      const int dx = nx - x, dy = ny - y;
-      const float seg = std::sqrt(static_cast<float>(dx * dx + dy * dy));
-      if (seg <= 0.0f) return;
-      const float side = static_cast<float>(coast::kLineLand[i]);
-      // Landward normal, one pixel long. y runs down the scope, so the left of
-      // the walk — where the land is — is (dy, -dx).
-      const float ux = side * dy / seg, uy = -side * dx / seg;
-      // Round once per segment rather than per pixel: the parallels only have
-      // to follow the shore, and a per-pixel normal makes a diagonal crawl.
+      const uint8_t room = segs > 0 ? s_roomSmooth[std::min(seg, segs - 1)] : kShadeRoom;
+      ++seg;
+      if (room < need) return;
+      float ux = 0.0f, uy = 0.0f;
+      if (!landward(i, x, y, nx, ny, ux, uy)) return;
       const int ox = static_cast<int>(lroundf(off * ux));
       const int oy = static_cast<int>(lroundf(off * uy));
-      plotLine(x + ox, y + oy, nx + ox, ny + oy, shades[l]);
+      plotOver(x + ox, y + oy, nx + ox, ny + oy, shades[l]);
     });
   }
+  // The shore over the top again, so the gaps left by skipping inked pixels close.
   walkCoast(scale, [&](int, int x, int y, int nx, int ny) { plotLine(x, y, nx, ny, colour); });
 }
 

@@ -336,6 +336,13 @@ ESP32-C6 on the same PCB reached over SDIO (ESP-Hosted), so the firmware uses
 `esp_wifi_remote` and the C6 keeps its own slave image. The partition table is the
 same on both: two 6 MB OTA slots from 0x20000, which fits inside the 16 MB part.
 
+The C6's image is not in Waveshare's repository and has to match the host's
+`esp_hosted`; if it does not, the board reboots at `esp_wifi_init` and nothing on the
+P4 side fixes it. Waveshare's FAQ says how to reflash it — hold `C6_IO9` low at
+power-on to put the C6 in download mode and use its own UART — and
+[esphome/esp-hosted-firmware](https://github.com/esphome/esp-hosted-firmware) carries
+slave images keyed to host versions.
+
 The shared infrastructure comes from [mianesp](https://github.com/mianos/mianesp):
 Wi-Fi provisioning, the web server, settings and NVS. Two of its parts aren't used:
 

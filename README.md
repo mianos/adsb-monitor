@@ -272,6 +272,19 @@ incus config device add esp-builder tty-acm1 unix-char path=/dev/ttyACM1 major=1
 
 The major/minor are the second CH343's, `cat /sys/class/tty/ttyACM1/dev` says which.
 
+On the S3 7" board the USB-Serial/JTAG link drops out part-way through a large
+write, so `idf.py flash` stops in the app image ("Serial data stream stopped"). Write
+the app in 32 KB chunks instead, which each verify on their own:
+
+```sh
+cd build-ws7b && split -b 32768 adsb-monitor.bin chunks/p
+off=0x20000; for f in chunks/p*; do
+  python -m esptool -p /dev/ttyACM0 -b 115200 --chip esp32s3 \
+    write-flash $off $f && off=$((off + 32768)); done
+```
+
+then power-cycle: esptool's reset leaves this chip in download mode.
+
 After the first USB flash, updates can go over Wi-Fi:
 
 ```sh

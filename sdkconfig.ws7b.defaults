@@ -1,14 +1,40 @@
-# Waveshare ESP32-S3-Touch-LCD-7B: 1024x600 RGB565 panel, GT911 touch, 16 MB
-# flash and 8 MB of octal PSRAM that the board's own examples run at 120 MHz.
+# Waveshare ESP32-S3-Touch-LCD-7B. This mirrors the board's own LVGL 9 demo
+# (examples/ESP-IDF/17_lvgl_v9_demo/sdkconfig.defaults), because the panel is fed
+# from PSRAM and the demo's clock/cache choices are what make that keep up:
+# 120 MHz PSRAM only applies together with 120 MHz flash, the flash HPM option and
+# a DC-aware bootloader.
 CONFIG_ADSB_BOARD_WAVESHARE_S3_7B=y
 
-# 80 MHz, not the 120 MHz Waveshare list: 120 MHz PSRAM needs 120 MHz flash as
-# well, and without it Kconfig silently falls back to the choice default of 40 MHz
-# (which is what the board ran at until this was noticed).
-CONFIG_SPIRAM_SPEED_80M=y
-CONFIG_SPIRAM_SPEED=80
+CONFIG_FREERTOS_HZ=1000
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 
-# The panel scans its frame buffers out of PSRAM, so the code and read-only data
-# go there too, as in Waveshare's own defaults; the bounce buffers stay in SRAM.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+CONFIG_SPIRAM_MEMTEST=n
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_SPEED_120M=y
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
 CONFIG_SPIRAM_RODATA=y
+# Only allocations of this size or smaller stay in internal RAM.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=64
+
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+
+CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+CONFIG_BOOTLOADER_FLASH_DC_AWARE=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_120M=y
+CONFIG_SPI_FLASH_HPM_ENA=y
+
+# The demo's LVGL settings: two software draw units, a 15 ms refresh period and the
+# style cache, which is what keeps a 1024x600 redraw inside a frame or two.
+CONFIG_LV_DEF_REFR_PERIOD=15
+CONFIG_LV_OBJ_STYLE_CACHE=y
+CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
+
+# Two SW draw units need LVGL to own its threading, as in the demo.
+CONFIG_LV_OS_FREERTOS=y

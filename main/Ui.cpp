@@ -261,9 +261,7 @@ void setText(lv_obj_t* label, const char* text) {
 }
 
 void setTextColor(lv_obj_t* label, lv_color_t color) {
-  if (!lv_color_eq(lv_obj_get_style_text_color(label, LV_PART_MAIN), color)) {
-    lv_obj_set_style_text_color(label, color, LV_PART_MAIN);
-  }
+  if (!lv_color_eq(lv_obj_get_style_text_color(label, 0), color)) lv_obj_set_style_text_color(label, color, 0);
 }
 
 // Distances are kept in nm, as the feed and the radius setting use them.
@@ -959,7 +957,7 @@ void drawScope(lv_event_t* e) {
 
   lv_draw_triangle_dsc_t tri;
   lv_draw_triangle_dsc_init(&tri);
-  tri.opa = LV_OPA_COVER;
+  tri.bg_opa = LV_OPA_COVER;
   for (const Marker& m : s_layout.markers) {
     constexpr int kReach = 15;  // the selection ring is the widest part
     const lv_area_t bounds = {m.x - kReach, m.y - kReach, m.x + kReach, m.y + kReach};
@@ -987,8 +985,8 @@ void drawScope(lv_event_t* e) {
       l.p2 = at(-5, -5);
       lv_draw_line(layer, &l);
     } else if (m.arrow) {
-      tri.color = m.color;
-      tri.opa = m.opa;
+      tri.bg_color = m.color;
+      tri.bg_opa = m.opa;
       constexpr float kPlane[][3][2] = {
           {{0, 9}, {-1.5f, -6}, {1.5f, -6}},   // fuselage
           {{0, 3}, {-8, -2}, {8, -2}},         // wings

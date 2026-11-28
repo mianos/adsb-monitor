@@ -273,6 +273,32 @@ the previous firmware.
 
 Other endpoints: `GET /healthz`, `GET /log` (`?prev` for the previous boot), `POST /reboot`.
 
+### Checking a build
+
+`/healthz` is the first stop: `reset_reason` and `partition` say what the board is
+running, `lvgl_slowest_ms` is the longest LVGL pass since the last call (a radar
+redraw after a poll is usually the slowest), and `heap_free` beside `psram_free`
+says whether the big allocations really landed in PSRAM. `/screenshot` returns the
+frame as a 24-bit BMP, which is how the layout is judged without standing at the
+panel.
+
+On the 7" board the boot log should say, in this order:
+
+- `display: EK79007 1024x600 up, GT911 touch ok`. `touch missing`, or `no GT911 at
+  0x5d` followed by a failure, is the I2C bus or the address strap, not the panel —
+  the radar still runs without touch.
+- the ESP-Hosted lines for the C6, then `WiFi Connected to AP`. The C6 runs its own
+  slave image, which has to match `esp_hosted`; an RPC version mismatch shows there
+  and no amount of credentials will fix it.
+- `feed: N aircraft, ... bytes on the wire ...` once a poll succeeds.
+
+Three things are only right if the panel agrees with Waveshare's BSP, and each has
+a one-line fix if it does not: the touch axes (tap **+** at the bottom right and
+watch the range step in — otherwise the mirror flags in `Display.cpp`), the
+backlight scale (80% in the settings should look like 80%, otherwise drop
+`output_invert`), and the colours (an inverted image wants
+`esp_lcd_panel_invert_color`, which the 4" panel needs and the BSP does not call).
+
 ## Hardware notes
 
 A board is picked at build time (Kconfig `ADS-B monitor -> Board`, defaulting to

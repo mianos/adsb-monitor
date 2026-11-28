@@ -1,6 +1,5 @@
 #include "Display.h"
 
-#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -22,6 +21,9 @@
 #if CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
 #include "esp_lcd_panel_rgb.h"
 #include "esp_lcd_touch_gt911.h"
+#include "esp_lv_adapter.h"
+#include "esp_lv_adapter_display.h"
+#include "esp_lv_adapter_input.h"
 #elif CONFIG_ADSB_BOARD_WAVESHARE_P4_7B
 #include "esp_lcd_ek79007.h"
 #include "esp_lcd_mipi_dsi.h"
@@ -37,14 +39,7 @@ namespace display {
 namespace {
 
 constexpr char TAG[] = "display";
-// Two strips of this many lines, in internal DMA RAM. The 7" board needs the RAM
-// for the Wi-Fi/TLS stacks more than it needs long strips, so it draws 16 at a
-// time there; the 4" panel keeps 40 because its strips are half as wide.
-#if CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
-constexpr int kBufLines = 16;
-#else
 constexpr int kBufLines = 40;
-#endif
 constexpr ledc_channel_t kBlChannel = LEDC_CHANNEL_0;
 
 esp_lcd_panel_handle_t s_panel = nullptr;
@@ -54,8 +49,9 @@ SemaphoreHandle_t s_mutex = nullptr;
 std::atomic<uint32_t> s_slowestUs{0};
 
 #if CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
-// The 7" S3 board's backlight, touch reset and panel reset are bits on an I2C
-// expander, so the bus exists before the panel does and is shared with the GT911.
+// The 7" S3 board's backlight, touch reset, panel reset and VCOM rail are bits on
+// an I2C expander, so the bus exists before the panel does and is shared with the
+// GT911.
 i2c_master_bus_handle_t s_i2c = nullptr;
 i2c_master_dev_handle_t s_expander = nullptr;
 uint8_t s_expanderOut = 0;
@@ -73,12 +69,6 @@ void expanderBit(int bit, bool on) {
   }
   expanderWrite(0x03, s_expanderOut);
 }
-
-// The RGB panel's completion callback has to live in IRAM.
-IRAM_ATTR bool onColorDone(esp_lcd_panel_handle_t, const esp_lcd_rgb_panel_event_data_t*, void* ctx) {
-  lv_display_flush_ready(static_cast<lv_display_t*>(ctx));
-  return false;
-}
 #elif CONFIG_ADSB_BOARD_WAVESHARE_P4_7B
 // The DPI panel's "transfer done" fires from inside esp_lcd_panel_draw_bitmap,
 // once the pixels are in the frame buffer.
@@ -93,6 +83,10 @@ bool onColorDone(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void
 }
 #endif
 
+#if !CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
+// The 7" S3 board renders through Espressif's LVGL adapter, which owns the LVGL
+// task, the flush callback and the touch device; the other boards drive LVGL from
+// this file, with the glue below.
 void flush(lv_display_t* disp, const lv_area_t* area, uint8_t* px) {
 #if CONFIG_ADSB_BOARD_FREENOVE_S3
   // LVGL renders little-endian RGB565; the panel takes it big-endian over SPI.
@@ -125,8 +119,7 @@ void touchTask(void*) {
       t.x = pt[0].y;
       t.y = board::kPanelW - 1 - pt[0].x;
 #else
-      // Both 7" boards put the GT911 the same way up as the panel, so the driver's
-      // coordinates are already the UI's.
+      // The P4 board's GT911 is the same way up as the panel.
       t.x = pt[0].x;
       t.y = pt[0].y;
 #endif
@@ -191,7 +184,6 @@ void lvglTask(void*) {
   }
 }
 
-#if !CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
 void initBacklight() {
   ledc_timer_config_t timer = {};
   timer.speed_mode = LEDC_LOW_SPEED_MODE;
@@ -213,12 +205,18 @@ void initBacklight() {
 #endif
   ESP_ERROR_CHECK(ledc_channel_config(&ch));
 }
-#endif
+#endif  // !CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
 
 #if CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
 void initPanel() {
-  // Sixteen data lines, DE and the three syncs, frames in PSRAM (the S3 cannot
-  // scan out of PSRAM directly, so the driver bounces them through SRAM).
+  // Waveshare's own LVGL 9 demo for this panel avoids tearing with three frame
+  // buffers and a partial flush (TRIPLE_PARTIAL), and the adapter wants that
+  // count before the panel is created.
+  const int fbCount = esp_lv_adapter_get_required_frame_buffer_count(
+      ESP_LV_ADAPTER_TEAR_AVOID_MODE_DEFAULT_RGB, ESP_LV_ADAPTER_ROTATE_0);
+
+  // Sixteen data lines, DE and the three syncs. The S3 cannot scan out of PSRAM
+  // directly, so the driver bounces the frames through SRAM.
   esp_lcd_rgb_panel_config_t cfg = {};
   cfg.clk_src = LCD_CLK_SRC_DEFAULT;
   cfg.timings.pclk_hz = board::kLcdPclkHz;
@@ -234,10 +232,8 @@ void initPanel() {
   cfg.data_width = 16;
   cfg.in_color_format = LCD_COLOR_FMT_RGB565;
   cfg.out_color_format = LCD_COLOR_FMT_RGB565;
-  cfg.num_fbs = 2;
-  // Bounce buffers live in internal RAM; four lines is enough to keep the DMA fed
-  // without taking 40 KB from the network stacks.
-  cfg.bounce_buffer_size_px = board::kWidth * 4;
+  cfg.num_fbs = fbCount;
+  cfg.bounce_buffer_size_px = board::kWidth * 10;
   cfg.dma_burst_size = 64;
   cfg.hsync_gpio_num = board::kLcdHsync;
   cfg.vsync_gpio_num = board::kLcdVsync;
@@ -253,27 +249,13 @@ void initPanel() {
   vTaskDelay(pdMS_TO_TICKS(20));
   ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel));
 
-  s_disp = lv_display_create(board::kWidth, board::kHeight);
-
-  // The panel's own buffers power up white and LVGL only paints what changes, so
-  // clear them before the first frame or the screen boots into a white flash.
-  // Rendering is partial for now, which tears: the vendor's tear-free recipe for
-  // this panel is TRIPLE_PARTIAL through esp_lvgl_adapter (demo 17), three buffers
-  // with a diff flush, not the DIRECT mode tried here, which rebooted the board.
-  void* fb[2] = {nullptr, nullptr};
-  ESP_ERROR_CHECK(esp_lcd_rgb_panel_get_frame_buffer(s_panel, 2, &fb[0], &fb[1]));
+  // The buffers power up white and LVGL only paints what changes, so clear them
+  // all before the first frame or the screen boots into a white flash.
+  void* fbs[3] = {};
+  ESP_ERROR_CHECK(esp_lcd_rgb_panel_get_frame_buffer(s_panel, fbCount, &fbs[0], &fbs[1], &fbs[2]));
   const size_t fbBytes = static_cast<size_t>(board::kWidth) * board::kHeight * sizeof(uint16_t);
-  memset(fb[0], 0, fbBytes);
-  memset(fb[1], 0, fbBytes);
-  esp_lcd_panel_draw_bitmap(s_panel, 0, 0, board::kWidth, board::kHeight, fb[0]);
-
-  const Strips strips = allocStrips();
-  lv_display_set_color_format(s_disp, LV_COLOR_FORMAT_RGB565);
-  lv_display_set_buffers(s_disp, strips.a, strips.b, strips.bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
-  lv_display_set_flush_cb(s_disp, flush);
-
-  const esp_lcd_rgb_panel_event_callbacks_t cbs = {.on_color_trans_done = onColorDone};
-  ESP_ERROR_CHECK(esp_lcd_rgb_panel_register_event_callbacks(s_panel, &cbs, s_disp));
+  for (int i = 0; i < fbCount; ++i) memset(fbs[i], 0, fbBytes);
+  esp_lcd_panel_draw_bitmap(s_panel, 0, 0, board::kWidth, board::kHeight, fbs[0]);
 }
 
 void initTouch() {
@@ -314,16 +296,7 @@ void initTouch() {
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "touch init failed: %s", esp_err_to_name(err));
     s_touch = nullptr;
-    return;
   }
-  lv_indev_t* indev = lv_indev_create();
-  lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
-  lv_indev_set_display(indev, s_disp);
-  lv_indev_set_read_cb(indev, readTouch);
-  lv_timer_set_period(lv_indev_get_read_timer(indev), kTouchPollMs);
-  s_touches = xQueueCreate(32, sizeof(Touch));
-  // Above the LVGL task on the same core, so a render pass can't delay a poll.
-  xTaskCreatePinnedToCore(touchTask, "touch", 3072, nullptr, 5, nullptr, 1);
 }
 #elif CONFIG_ADSB_BOARD_WAVESHARE_P4_7B
 void initPanel() {
@@ -518,13 +491,8 @@ void initTouch() {
 }
 #endif
 
-}  // namespace
-
-void init() {
-  s_mutex = xSemaphoreCreateRecursiveMutex();
 #if CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
-  // Bus and expander first: the panel is held in reset and the backlight is off
-  // until they are set up.
+void initBusAndExpander() {
   i2c_master_bus_config_t bus = {};
   bus.i2c_port = I2C_NUM_0;
   bus.sda_io_num = board::kTouchSda;
@@ -546,21 +514,50 @@ void init() {
   // though the RGB data is arriving, which reads exactly like a broken panel.
   expanderBit(board::kExpanderLcdVdd, true);
   vTaskDelay(pdMS_TO_TICKS(20));
+}
+#endif
+
+}  // namespace
+
+void init() {
+  s_mutex = xSemaphoreCreateRecursiveMutex();
+#if CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
+  initBusAndExpander();
+  initPanel();
+  initTouch();
+
+  // Espressif's adapter owns the LVGL task and the flush, and implements the
+  // triple-buffered partial refresh that Waveshare's own demo uses here.
+  esp_lv_adapter_config_t adapter = ESP_LV_ADAPTER_DEFAULT_CONFIG();
+  adapter.task_stack_size = 12 * 1024;
+  adapter.stack_in_psram = true;
+  ESP_ERROR_CHECK(esp_lv_adapter_init(&adapter));
+
+  esp_lv_adapter_display_config_t dispCfg = ESP_LV_ADAPTER_DISPLAY_RGB_DEFAULT_CONFIG(
+      s_panel, nullptr, board::kWidth, board::kHeight, ESP_LV_ADAPTER_ROTATE_0);
+  dispCfg.profile.use_psram = true;
+  s_disp = esp_lv_adapter_register_display(&dispCfg);
+  assert(s_disp);
+  if (s_touch) {
+    esp_lv_adapter_touch_config_t touchCfg = ESP_LV_ADAPTER_TOUCH_DEFAULT_CONFIG(s_disp, s_touch);
+    esp_lv_adapter_register_touch(&touchCfg);
+  }
+  ESP_ERROR_CHECK(esp_lv_adapter_start());
+  ESP_LOGI(TAG, "RGB565 %dx%d up (adapter, triple partial), GT911 touch %s", board::kWidth, board::kHeight,
+           s_touch ? "ok" : "missing");
 #else
   initBacklight();
-#endif
   lv_init();
   lv_tick_set_cb(tickMs);
   initPanel();
   initTouch();
   // Pinned off core 0, which runs Wi-Fi and the TLS handshakes.
   xTaskCreatePinnedToCore(lvglTask, "lvgl", 8192, nullptr, 4, nullptr, 1);
-#if CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
-  ESP_LOGI(TAG, "RGB565 %dx%d up, GT911 touch %s", board::kWidth, board::kHeight, s_touch ? "ok" : "missing");
-#elif CONFIG_ADSB_BOARD_WAVESHARE_P4_7B
+#if CONFIG_ADSB_BOARD_WAVESHARE_P4_7B
   ESP_LOGI(TAG, "EK79007 %dx%d up, GT911 touch %s", board::kWidth, board::kHeight, s_touch ? "ok" : "missing");
 #else
   ESP_LOGI(TAG, "ST7796 %dx%d up, touch %s", board::kWidth, board::kHeight, s_touch ? "ok" : "missing");
+#endif
 #endif
 }
 
@@ -580,23 +577,43 @@ void setBrightness(int percent) {
 }
 
 bool lock(uint32_t timeoutMs) {
+#if CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
+  return esp_lv_adapter_lock(timeoutMs == UINT32_MAX ? -1 : static_cast<int32_t>(timeoutMs)) == ESP_OK;
+#else
   const TickType_t ticks = timeoutMs == UINT32_MAX ? portMAX_DELAY : pdMS_TO_TICKS(timeoutMs);
   return xSemaphoreTakeRecursive(s_mutex, ticks) == pdTRUE;
+#endif
 }
 
-void unlock() { xSemaphoreGiveRecursive(s_mutex); }
+void unlock() {
+#if CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
+  esp_lv_adapter_unlock();
+#else
+  xSemaphoreGiveRecursive(s_mutex);
+#endif
+}
 
-uint32_t takeSlowestMs() { return (s_slowestUs.exchange(0) + 500) / 1000; }
-
-namespace {
-struct SnapshotJob {
-  lv_draw_buf_t* buf;
-  SemaphoreHandle_t done;
-  bool ok = false;
-};
-}  // namespace
+uint32_t takeSlowestMs() {
+#if CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
+  return 0;  // the adapter runs the LVGL task; it keeps its own timings
+#else
+  return (s_slowestUs.exchange(0) + 500) / 1000;
+#endif
+}
 
 bool snapshot(lv_draw_buf_t* buf) {
+#if CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
+  // The adapter's lock is a plain mutex, so snapshot on the caller's stack.
+  if (!lock()) return false;
+  const bool ok = lv_snapshot_take_to_draw_buf(lv_screen_active(), LV_COLOR_FORMAT_RGB565, buf) == LV_RESULT_OK;
+  unlock();
+  return ok;
+#else
+  struct SnapshotJob {
+    lv_draw_buf_t* buf;
+    SemaphoreHandle_t done;
+    bool ok = false;
+  };
   SnapshotJob job{buf, xSemaphoreCreateBinary()};
   if (!job.done) return false;
   {
@@ -612,6 +629,7 @@ bool snapshot(lv_draw_buf_t* buf) {
   xSemaphoreTake(job.done, portMAX_DELAY);  // the LVGL task always runs the call
   vSemaphoreDelete(job.done);
   return job.ok;
+#endif
 }
 
 }  // namespace display

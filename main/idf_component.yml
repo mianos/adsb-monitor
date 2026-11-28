@@ -17,10 +17,9 @@ dependencies:
     version: "^2.0.2"
     rules:
       - if: "target == esp32p4"
+  # Both 7" boards use a GT911, on either chip.
   espressif/esp_lcd_touch_gt911:
     version: "^1"
-    rules:
-      - if: "target == esp32p4"
   espressif/esp_wifi_remote:
     # The pin the board's own examples use: the last 1.2.x that works with IDF 6
     # and esp_hosted 1.4.

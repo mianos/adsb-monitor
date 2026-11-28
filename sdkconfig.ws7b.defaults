@@ -1,0 +1,11 @@
+# Waveshare ESP32-S3-Touch-LCD-7B: 1024x600 RGB565 panel, GT911 touch, 16 MB
+# flash and 8 MB of octal PSRAM that the board's own examples run at 120 MHz.
+CONFIG_ADSB_BOARD_WAVESHARE_S3_7B=y
+
+CONFIG_SPIRAM_SPEED_120M=y
+CONFIG_SPIRAM_SPEED=120
+
+# The panel scans its frame buffers out of PSRAM, so the code and read-only data
+# go there too, as in Waveshare's own defaults; the bounce buffers stay in SRAM.
+CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
+CONFIG_SPIRAM_RODATA=y

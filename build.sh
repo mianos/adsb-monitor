@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build wrapper.
-#   BOARD=s3 ./build.sh [flash|monitor|erase]   Freenove FNK0104S (ESP32-S3, default)
-#   BOARD=p4 ./build.sh [flash|monitor|erase]   Waveshare ESP32-P4 Touch 7B
+#   BOARD=s3    ./build.sh [flash|monitor|erase]  Freenove FNK0104S 4" (ESP32-S3, default)
+#   BOARD=ws7b  ./build.sh [flash|monitor|erase]  Waveshare ESP32-S3 Touch 7B
+#   BOARD=p4    ./build.sh [flash|monitor|erase]  Waveshare ESP32-P4 Touch 7B
 #
 # Each board keeps its own build directory and sdkconfig, so switching does not
 # cost a set-target round trip. Override the ESP-IDF install with IDF_PATH=... and
@@ -18,9 +19,10 @@ cd "$(dirname "$0")"
 
 BOARD=${BOARD:-s3}
 case "$BOARD" in
-    s3) TARGET=esp32s3; BUILD_DIR=build;    CONF=sdkconfig;    DEFAULTS="sdkconfig.defaults;sdkconfig.s3.defaults" ;;
-    p4) TARGET=esp32p4; BUILD_DIR=build-p4; CONF=sdkconfig.p4; DEFAULTS="sdkconfig.defaults;sdkconfig.p4.defaults" ;;
-    *)  echo "build.sh: BOARD must be s3 or p4" >&2; exit 1 ;;
+    s3)   TARGET=esp32s3; BUILD_DIR=build;      CONF=sdkconfig;      DEFAULTS="sdkconfig.defaults;sdkconfig.s3.defaults" ;;
+    ws7b) TARGET=esp32s3; BUILD_DIR=build-ws7b; CONF=sdkconfig.ws7b; DEFAULTS="sdkconfig.defaults;sdkconfig.s3.defaults;sdkconfig.ws7b.defaults" ;;
+    p4)   TARGET=esp32p4; BUILD_DIR=build-p4;   CONF=sdkconfig.p4;   DEFAULTS="sdkconfig.defaults;sdkconfig.p4.defaults" ;;
+    *)    echo "build.sh: BOARD must be s3, ws7b or p4" >&2; exit 1 ;;
 esac
 # On macOS use the /dev/cu.* node: opening /dev/tty.* can report EBUSY.
 PORT=${PORT:-$(ls /dev/ttyACM* /dev/cu.usbmodem* 2>/dev/null | head -n 1 || true)}

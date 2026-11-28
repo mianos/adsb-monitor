@@ -7,10 +7,10 @@ menu "ADS-B monitor"
         string "Wi-Fi SSID compiled in for boards without SmartConfig"
         default ""
         help
-            The 7" board reaches its ESP32-C6 over esp_wifi_remote, which has no
-            SmartConfig for the first-boot ESP-Touch flow to use, so its
-            credentials are compiled in instead. build.sh writes these from the
-            WIFI_SSID and WIFI_PASS environment variables into the gitignored
+            The ESP32-P4 7" board reaches its ESP32-C6 over esp_wifi_remote,
+            which has no SmartConfig for the first-boot ESP-Touch flow to use, so
+            its credentials are compiled in instead. build.sh writes these from
+            the WIFI_SSID and WIFI_PASS environment variables into the gitignored
             sdkconfig.p4, so they are never committed. The driver keeps them in
             its own NVS afterwards; this is only the seed.
 
@@ -28,6 +28,8 @@ menu "ADS-B monitor"
 
         config ADSB_BOARD_FREENOVE_S3
             bool "Freenove FNK0104S (ESP32-S3, 4.0\" 480x320, ST7796)"
+        config ADSB_BOARD_WAVESHARE_S3_7B
+            bool "Waveshare ESP32-S3 Touch 7B (7.0\" 1024x600, RGB565)"
         config ADSB_BOARD_WAVESHARE_P4_7B
             bool "Waveshare ESP32-P4 Touch 7B (7.0\" 1024x600, EK79007 MIPI-DSI)"
     endchoice

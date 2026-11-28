@@ -1,7 +1,8 @@
 # adsb-monitor
 
-A desk radar for planes around you, on the Freenove FNK0104S (ESP32-S3 with a 4.0 inch
-320x480 IPS touch screen). It fetches aircraft positions from a free online ADS-B
+A desk radar for planes around you. It runs on the Freenove FNK0104S (ESP32-S3 with a
+4.0 inch 320x480 IPS touch screen) and on the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B
+(7.0 inch 1024x600). It fetches aircraft positions from a free online ADS-B
 aggregator ([adsb.fi](https://adsb.fi) by default) over Wi-Fi, or from your own
 receiver on the local network.
 
@@ -73,6 +74,18 @@ Touch:
 To set up Wi-Fi again, unplug the board, plug it back in, then hold the **BOOT**
 button for 3 seconds within the first minute.
 
+The 7" board has neither a BOOT key nor ESP-Touch: its Wi-Fi lives on the ESP32-C6
+and reaches the P4 through esp_wifi_remote, which implements the station API but not
+SmartConfig. Its credentials are compiled in instead, from the environment, and land
+only in the gitignored `sdkconfig.p4`:
+
+```sh
+BOARD=p4 WIFI_SSID=myssid WIFI_PASS=mysecret ./build.sh flash
+```
+
+They are seeded into the driver's own NVS on first boot, so changing them later means
+rebuilding with the new values. A setup access point is the next step.
+
 ## Settings page
 
 Open `http://adsb/` or `http://adsb.mianos.com/`. You can change:
@@ -109,6 +122,15 @@ from them — no projection, no clipping, no trigonometry:
 | 10 nm | 3 | 4 | 782 | 1,599 |
 | 25 nm | 22 | 5 | 553 | 1,241 |
 | 50 nm | 13 | 5 | 349 | 788 |
+
+The tables are pixels from the scope's centre, so each board has its own: those
+above are cut for the 320 px scope of the 4" panel. `main/CoastlineP4.h` is the
+same coastline cut for the 600 px scope of the 7" one — the same four ranges, the
+same simplification in pixels, twice the radius: 3,310 points in 7,028 bytes.
+`main/CoastData.h` picks one at compile time, and `Ui.cpp` asserts that its scope
+and radius are the panel's, so a table baked for the other board fails to compile
+rather than drawing the coast in the wrong place. `docs/p4/` holds the previews
+for the bigger scope.
 
 ![The radar at 10 nm with the coastline](docs/screenshot-coast.png)
 
@@ -233,9 +255,12 @@ curl -X POST -d '{"provider":"local"}' http://adsb.mianos.com/config
 
 ## Building
 
-ESP-IDF v6.0.1. `./build.sh` builds the firmware, `./build.sh flash` builds and
-flashes it over USB, and `./build.sh monitor` also shows the log. The USB port
-defaults to `/dev/cu.usbmodem142101`; set `PORT` to use another.
+ESP-IDF v6.0. `./build.sh` builds the firmware for the 4" board, `./build.sh flash`
+builds and flashes it over USB, and `./build.sh monitor` also shows the log.
+`BOARD=p4 ./build.sh` builds the same source for the 7" board instead; the two keep
+separate build directories and sdkconfigs, so switching does not need a
+`set-target`. On macOS the port is the first `/dev/cu.usbmodem*`; set `PORT` to
+use another (the 7" board enumerates as `/dev/ttyACM*`, a CH343 bridge).
 
 After the first USB flash, updates can go over Wi-Fi:
 
@@ -250,18 +275,28 @@ Other endpoints: `GET /healthz`, `GET /log` (`?prev` for the previous boot), `PO
 
 ## Hardware notes
 
-The pins come from Freenove's own TFT_eSPI setup file and sample sketches
-([Freenove_ESP32_S3_Display](https://github.com/Freenove/Freenove_ESP32_S3_Display)):
+A board is picked at build time (Kconfig `ADS-B monitor -> Board`, defaulting to
+the chip's own board). The pins come from Freenove's TFT_eSPI setup file and
+sample sketches
+([Freenove_ESP32_S3_Display](https://github.com/Freenove/Freenove_ESP32_S3_Display))
+and from Waveshare's BSP
+([waveshare/esp32_p4_wifi6_touch_lcd_7b](https://github.com/waveshareteam/ESP32-P4-WIFI6-Touch-LCD-7B)):
 
-| Part | Pins |
-|---|---|
-| ST7796 LCD (SPI, 80 MHz) | MOSI 11, SCLK 12, CS 10, DC 46, backlight 45, no reset |
-| FT6336U touch (I2C) | SDA 16, SCL 15, RST 18, INT 17 (not used) |
-| BOOT key | 0 |
+| Part | 4" (ESP32-S3) | 7" (ESP32-P4) |
+|---|---|---|
+| LCD | ST7796, SPI 80 MHz: MOSI 11, SCLK 12, CS 10, DC 46, backlight 45, no reset | EK79007, MIPI-DSI 2 lanes at 1 Gb/s: backlight 32 (PWM, active low), reset 33, PHY on LDO 3 at 2.5 V |
+| Touch | FT6336U, I2C: SDA 16, SCL 15, RST 18, INT 17 (not used) | GT911, I2C: SDA 7, SCL 8, no reset or interrupt (polled) |
+| Screen | 320x480 panel, 480x320 UI | 1024x600 panel, 1024x600 UI |
+| BOOT key | 0, hold 3 s for Wi-Fi reset | none available, so Wi-Fi is reset from the page |
 
-The chip is an ESP32-S3R8, with 8 MB of octal PSRAM and 16 MB of flash. The shared
-infrastructure comes from [mianesp](https://github.com/mianos/mianesp): Wi-Fi
-provisioning, the web server, settings and NVS. Two of its parts aren't used:
+The 4" chip is an ESP32-S3R8, with 8 MB of octal PSRAM and 16 MB of flash. The 7"
+board is an ESP32-P4NRW32 with 32 MB of PSRAM and 32 MB of flash, whose Wi-Fi is an
+ESP32-C6 on the same PCB reached over SDIO (ESP-Hosted), so the firmware uses
+`esp_wifi_remote` and the C6 keeps its own slave image. The partition table is the
+same on both: two 6 MB OTA slots from 0x20000, which fits inside the 16 MB part.
+
+The shared infrastructure comes from [mianesp](https://github.com/mianos/mianesp):
+Wi-Fi provisioning, the web server, settings and NVS. Two of its parts aren't used:
 
 - mianesp's `button` component has the same name as the one Espressif's
   `esp_lvgl_port` looks for, so this project drives LVGL directly.

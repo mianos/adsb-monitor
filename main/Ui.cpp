@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "Board.h"
-#include "Coastline.h"
+#include "CoastData.h"
 #include "Display.h"
 #include "Feed.h"
 #include "Geo.h"
@@ -25,6 +25,10 @@ namespace {
 
 constexpr int kScope = board::kHeight;  // square scope, full height
 constexpr int kScopeR = kScope / 2 - 10;
+// The coast tables are pixels from the centre, cut for one scope and one radius;
+// a table baked for the other panel would draw the wrong place at the wrong size.
+static_assert(coast::kScope == kScope, "coastline baked for another scope");
+static_assert(coast::kRadiusPx == kScopeR, "coastline baked for another radius");
 // The case shows the scope through a round window; the square's corners are
 // hidden, so everything on the scope is kept inside this radius.
 constexpr int kVisibleR = kScope / 2 - 2;

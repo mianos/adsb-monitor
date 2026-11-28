@@ -1,6 +1,8 @@
 build/
+build-p4/
 sdkconfig
 sdkconfig.old
+sdkconfig.p4
 managed_components/
 dependencies.lock
 .DS_Store

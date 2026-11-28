@@ -1,0 +1,26 @@
+# Waveshare ESP32-P4-WIFI6-Touch-LCD-7B: ESP32-P4NRW32, 32 MB flash, 32 MB PSRAM,
+# 7" 1024x600 MIPI-DSI panel, GT911 touch, Wi-Fi on an ESP32-C6 over SDIO.
+CONFIG_IDF_TARGET="esp32p4"
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y
+CONFIG_ESPTOOLPY_MONITOR_BAUD=115200
+
+# Runs on both the rev1.x and rev3.x P4 silicon (the board's own examples carry a
+# profile for each). Costs a little performance; drop it once the panel's chip
+# revision is known and it is v3.
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_100=y
+
+# The board's "USB TO UART" port is a CH343 bridge on UART0, so the same cable
+# flashes and shows the log.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
+
+# 32 MB of 200 MHz PSRAM in the package: LVGL's pool and draw buffers, the JSON
+# tree and the /screenshot frame all come from here.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_SPEED_200M=y
+
+# LVGL's refresh granularity, as on the board's own examples.
+CONFIG_FREERTOS_HZ=1000

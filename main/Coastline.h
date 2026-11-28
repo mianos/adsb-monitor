@@ -31,6 +31,11 @@ namespace coast {
 inline constexpr int kScales = 4;
 inline constexpr float kRangeNm[kScales] = {5.0f, 10.0f, 25.0f, 50.0f};
 
+// The scope these pixels were cut for. The radar draws them against a radius
+// that has to be the same one, and does not compile if it is not.
+inline constexpr int kScope = 320;
+inline constexpr int kRadiusPx = 150;
+
 // The points below are pixels from this home. If the configured location is
 // somewhere else, they mean nothing — check before drawing.
 inline constexpr double kHomeLat = -33.9200194;

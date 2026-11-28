@@ -607,6 +607,11 @@ namespace coast {{
 inline constexpr int kScales = {len(scales)};
 inline constexpr float kRangeNm[kScales] = {{{", ".join(cfloat(r) for r in args.ranges)}}};
 
+// The scope these pixels were cut for. The radar draws them against a radius
+// that has to be the same one, and does not compile if it is not.
+inline constexpr int kScope = {args.scope};
+inline constexpr int kRadiusPx = {args.radius_px};
+
 // The points below are pixels from this home. If the configured location is
 // somewhere else, they mean nothing — check before drawing.
 inline constexpr double kHomeLat = {args.lat!r};

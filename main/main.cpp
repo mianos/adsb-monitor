@@ -1,10 +1,13 @@
-// adsb-monitor — local flight radar for the Freenove FNK0104S.
+// adsb-monitor — local flight radar for the Freenove FNK0104S (ESP32-S3) and the
+// Waveshare ESP32-P4 Touch 7B; Board.h picks the pins and the panel.
 //
-// Wi-Fi: ESP-Touch v2 provisioning on first boot (mianesp WiFiManager), then SNTP.
+// Wi-Fi: ESP-Touch v2 provisioning on first boot (mianesp WiFiManager), then SNTP;
+//       the 7" board has no SmartConfig, so its credentials are compiled in instead.
 // Data: polls the selected provider (adsb.fi by default, or a local readsb) for aircraft
 //       within the configured radius of home (Feed.cpp).
-// Screen: radar scope plus nearest-aircraft list (Ui.cpp), LVGL on the ST7796.
-// BOOT key: hold 3 s within a minute of power-on to clear Wi-Fi and reprovision.
+// Screen: radar scope plus nearest-aircraft list (Ui.cpp), LVGL on the board's panel.
+// BOOT key: hold 3 s within a minute of power-on to clear Wi-Fi and reprovision
+//       (boards without one reset Wi-Fi from the page).
 // Settings: web page at /, or GET/POST /config. OTA: POST the .bin to /firmware.
 
 #include <atomic>
@@ -32,7 +35,7 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "sdkconfig.h"
-#include "wifimanager.h"
+#include "WifiManager.h"
 
 namespace {
 
@@ -94,11 +97,13 @@ bool otaPendingVerify() {
 }
 
 void initBootKey() {
-  gpio_config_t io = {};
-  io.pin_bit_mask = 1ULL << board::kBootKey;
-  io.mode = GPIO_MODE_INPUT;
-  io.pull_up_en = GPIO_PULLUP_ENABLE;
-  ESP_ERROR_CHECK(gpio_config(&io));
+  if constexpr (board::kHasBootKey) {
+    gpio_config_t io = {};
+    io.pin_bit_mask = 1ULL << board::kBootKey;
+    io.mode = GPIO_MODE_INPUT;
+    io.pull_up_en = GPIO_PULLUP_ENABLE;
+    ESP_ERROR_CHECK(gpio_config(&io));
+  }
 }
 
 }  // namespace
@@ -201,7 +206,8 @@ extern "C" void app_main(void) {
       esp_ota_mark_app_invalid_rollback_and_reboot();
     }
 
-    const bool pressed = gpio_get_level(board::kBootKey) == 0;
+    bool pressed = false;
+    if constexpr (board::kHasBootKey) pressed = gpio_get_level(board::kBootKey) == 0;
     if (pressed && !wasPressed) pressStart = tick;
     wasPressed = pressed;
     if (pressed && pressStart < kResetWindow && tick - pressStart >= kResetHold) {

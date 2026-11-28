@@ -1,7 +1,37 @@
 dependencies:
   lvgl/lvgl: "~9.2"
-  espressif/esp_lcd_st7796: "^1"
-  espressif/esp_lcd_touch_ft5x06: "^1"
+
+  # The 4" board: SPI ST7796 and an FT6336U on I2C.
+  espressif/esp_lcd_st7796:
+    version: "^1"
+    rules:
+      - if: "target == esp32s3"
+  espressif/esp_lcd_touch_ft5x06:
+    version: "^1"
+    rules:
+      - if: "target == esp32s3"
+
+  # The 7" board: EK79007 on MIPI-DSI with a GT911 on I2C, and Wi-Fi on the
+  # ESP32-C6 through esp_hosted — the P4 has no radio of its own.
+  espressif/esp_lcd_ek79007:
+    version: "^2.0.2"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_lcd_touch_gt911:
+    version: "^1"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_wifi_remote:
+    # The pin the board's own examples use: the last 1.2.x that works with IDF 6
+    # and esp_hosted 1.4.
+    version: "==1.2.5"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_hosted:
+    version: "1.4.*"
+    rules:
+      - if: "target == esp32p4"
+
   # Shared infrastructure — mianesp repo, main branch (same pattern as nmtv-clock).
   nvsstoragemanager:
     git: git@github.com:mianos/mianesp.git

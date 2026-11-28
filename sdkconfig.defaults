@@ -24,7 +24,13 @@ CONFIG_LV_FONT_MONTSERRAT_14=y
 CONFIG_LV_FONT_MONTSERRAT_16=y
 CONFIG_LV_FONT_MONTSERRAT_20=y
 CONFIG_LV_FONT_MONTSERRAT_28=y
-CONFIG_LV_USE_LOG=n
+# LVGL's pool lives in PSRAM (root CMakeLists), so it is sized for the 7" scope:
+# the 600 px coastline queues enough draw tasks to exhaust the 64 KB the 4" board
+# got by with, and an exhausted pool asserts into a silent loop.
+CONFIG_LV_MEM_SIZE_KILOBYTES=512
+# Warnings, so an assertion says something on the console instead of just stopping.
+CONFIG_LV_USE_LOG=y
+CONFIG_LV_LOG_LEVEL_WARN=y
 CONFIG_LV_USE_PERF_MONITOR=n
 # GET /screenshot
 CONFIG_LV_USE_SNAPSHOT=y
@@ -37,3 +43,6 @@ CONFIG_WEBSERVER_TASK_STACK_SIZE=8192
 
 # Radii of the marker rings, selection ring and badges, so none is recomputed per draw.
 CONFIG_LV_DRAW_SW_CIRCLE_CACHE_SIZE=8
+
+# A hung task reboots and prints a backtrace instead of limping silently.
+CONFIG_ESP_TASK_WDT_PANIC=y

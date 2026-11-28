@@ -257,9 +257,9 @@ curl -X POST -d '{"provider":"local"}' http://adsb.mianos.com/config
 
 ESP-IDF v6.0. `./build.sh` builds the firmware for the 4" board, `./build.sh flash`
 builds and flashes it over USB, and `./build.sh monitor` also shows the log.
-`BOARD=p4 ./build.sh` builds the same source for the 7" board instead; the two keep
-separate build directories and sdkconfigs, so switching does not need a
-`set-target`. On macOS the port is the first `/dev/cu.usbmodem*`; set `PORT` to
+`BOARD=ws7b ./build.sh` builds it for the Waveshare ESP32-S3 Touch 7B and
+`BOARD=p4 ./build.sh` for the ESP32-P4 one; each keeps its own build directory and
+sdkconfig, so switching does not need a `set-target`. On macOS the port is the first `/dev/cu.usbmodem*`; set `PORT` to
 use another (the 7" board enumerates as `/dev/ttyACM*`, a CH343 bridge).
 
 On the `esp-builder` container the panel's node has to be attached from the host,
@@ -329,6 +329,14 @@ and from Waveshare's BSP
 | Touch | FT6336U, I2C: SDA 16, SCL 15, RST 18, INT 17 (not used) | GT911, I2C: SDA 7, SCL 8, no reset or interrupt (polled) |
 | Screen | 320x480 panel, 480x320 UI | 1024x600 panel, 1024x600 UI |
 | BOOT key | 0, hold 3 s for Wi-Fi reset | none available, so Wi-Fi is reset from the page |
+
+The ESP32-S3 7" board is an ESP32-S3-WROOM-1-N16R8 with the same 16 MB of flash and
+8 MB of octal PSRAM. Its panel is 1024x600 RGB565 over sixteen data lines plus DE and
+the syncs (PCLK 30.85 MHz), a GT911 on I2C 8/9, and its backlight, touch reset, panel
+reset and VCOM rail are bits on an I2C expander at 0x24 (EXIO1 touch reset, EXIO2
+DISP, EXIO3 panel reset, EXIO6 LCD_VDD_EN). Nothing is drawn until EXIO6 is driven,
+which looks exactly like a dead panel. GPIO0 is one of the green data lines, so the
+BOOT key cannot be used while the panel is connected.
 
 The 4" chip is an ESP32-S3R8, with 8 MB of octal PSRAM and 16 MB of flash. The 7"
 board is an ESP32-P4NRW32 with 32 MB of PSRAM and 32 MB of flash, whose Wi-Fi is an

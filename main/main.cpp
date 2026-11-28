@@ -12,7 +12,6 @@
 
 #include <atomic>
 #include <cstdlib>
-#include <cstring>
 #include <string>
 
 #include "Board.h"
@@ -161,19 +160,6 @@ extern "C" void app_main(void) {
   }
 
   static WiFiManager wifi(nvs, onIpEvent, nullptr);
-  // Credentials compiled in at build time stand in for ESP-Touch where the board
-  // has none yet: seed the driver store and join, leaving provisioning alone.
-  if (CONFIG_ADSB_WIFI_SSID[0] != '\0') {
-    wifi_config_t sta = {};
-    if (esp_wifi_get_config(WIFI_IF_STA, &sta) != ESP_OK || sta.sta.ssid[0] == '\0') {
-      std::memset(&sta, 0, sizeof sta);
-      std::strncpy(reinterpret_cast<char*>(sta.sta.ssid), CONFIG_ADSB_WIFI_SSID, sizeof sta.sta.ssid);
-      std::strncpy(reinterpret_cast<char*>(sta.sta.password), CONFIG_ADSB_WIFI_PASSWORD, sizeof sta.sta.password);
-      ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta));
-      ESP_LOGI(TAG, "joining \"%s\" from the compiled-in credentials", CONFIG_ADSB_WIFI_SSID);
-      esp_wifi_connect();
-    }
-  }
 #if CONFIG_ADSB_BOARD_WAVESHARE_P4_7B
   // A board that came from other firmware may still say it is provisioned, in
   // which case the SmartConfig path never runs and the credentials are never

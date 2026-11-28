@@ -14,11 +14,32 @@
 #include "esp_smartconfig.h"
 #include "esp_wifi.h"
 #include "sdkconfig.h"
+#include "SmartConfigP4.h"
 
 #if CONFIG_ADSB_BOARD_WAVESHARE_P4_7B
 
 namespace {
+
 constexpr char TAG[] = "smartconfig";
+
+bool haveCredentials() {
+  wifi_config_t cfg = {};
+  return esp_wifi_get_config(WIFI_IF_STA, &cfg) == ESP_OK && cfg.sta.ssid[0] != '\0';
+}
+
+}  // namespace
+
+void smartconfig_p4_seed() {
+  if (haveCredentials()) return;
+  if (CONFIG_ADSB_WIFI_SSID[0] == '\0') {
+    ESP_LOGW(TAG, "no credentials: build with WIFI_SSID=... WIFI_PASS=... BOARD=p4");
+    return;
+  }
+  wifi_config_t cfg = {};
+  std::strncpy(reinterpret_cast<char*>(cfg.sta.ssid), CONFIG_ADSB_WIFI_SSID, sizeof cfg.sta.ssid);
+  std::strncpy(reinterpret_cast<char*>(cfg.sta.password), CONFIG_ADSB_WIFI_PASSWORD, sizeof cfg.sta.password);
+  ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
+  ESP_LOGI(TAG, "seeded credentials for \"%s\"", CONFIG_ADSB_WIFI_SSID);
 }
 
 extern "C" {
@@ -28,20 +49,14 @@ ESP_EVENT_DEFINE_BASE(SC_EVENT);
 esp_err_t esp_smartconfig_set_type(smartconfig_type_t) { return ESP_OK; }
 
 esp_err_t esp_smartconfig_start(const smartconfig_start_config_t*) {
-  wifi_config_t cfg = {};
-  if (esp_wifi_get_config(WIFI_IF_STA, &cfg) != ESP_OK || cfg.sta.ssid[0] == '\0') {
-    if (CONFIG_ADSB_WIFI_SSID[0] == '\0') {
-      ESP_LOGW(TAG, "no credentials: build with WIFI_SSID=... WIFI_PASS=... BOARD=p4");
-      return ESP_OK;  // ESP_ERROR_CHECK in the caller, so never fail
-    }
-    std::memset(&cfg, 0, sizeof cfg);
-    std::strncpy(reinterpret_cast<char*>(cfg.sta.ssid), CONFIG_ADSB_WIFI_SSID, sizeof cfg.sta.ssid);
-    std::strncpy(reinterpret_cast<char*>(cfg.sta.password), CONFIG_ADSB_WIFI_PASSWORD, sizeof cfg.sta.password);
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
-    ESP_LOGI(TAG, "seeding credentials for \"%s\"", CONFIG_ADSB_WIFI_SSID);
-  }
+  smartconfig_p4_seed();
+
   // The same event SmartConfig would have posted, so the handler in WiFiManager
   // stores it and connects the way it always does.
+  wifi_config_t cfg = {};
+  if (esp_wifi_get_config(WIFI_IF_STA, &cfg) != ESP_OK || cfg.sta.ssid[0] == '\0') {
+    return ESP_OK;  // nothing to join; ESP_ERROR_CHECK in the caller, so never fail
+  }
   smartconfig_event_got_ssid_pswd_t found = {};
   std::memcpy(found.ssid, cfg.sta.ssid, sizeof found.ssid);
   std::memcpy(found.password, cfg.sta.password, sizeof found.password);

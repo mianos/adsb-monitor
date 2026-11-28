@@ -20,6 +20,9 @@
 #include "LogBuffer.h"
 #include "NvsStorageManager.h"
 #include "Settings.h"
+#if CONFIG_ADSB_BOARD_WAVESHARE_P4_7B
+#include "SmartConfigP4.h"
+#endif
 #include "Ui.h"
 #include "WebApi.h"
 #include "cJSON.h"
@@ -157,6 +160,12 @@ extern "C" void app_main(void) {
   }
 
   static WiFiManager wifi(nvs, onIpEvent, nullptr);
+#if CONFIG_ADSB_BOARD_WAVESHARE_P4_7B
+  // A board that came from other firmware may still say it is provisioned, in
+  // which case the SmartConfig path never runs and the credentials are never
+  // applied; write them into the driver before it tries to join.
+  smartconfig_p4_seed();
+#endif
   // Build-time hostname only seeds a fresh device; after that the page owns it.
   std::string host;
   if (!nvs.retrieve("hostname", host)) {

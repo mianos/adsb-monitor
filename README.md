@@ -294,7 +294,8 @@ panel.
 
 On the 7" board the boot log should say, in this order:
 
-- `display: EK79007 1024x600 up, GT911 touch ok`. `touch missing`, or `no GT911 at
+- `display: RGB565 1024x600 up, GT911 touch ok` on the S3 board, or
+  `display: EK79007 1024x600 up, GT911 touch ok` on the P4 one. `touch missing`, or `no GT911 at
   0x5d` followed by a failure, is the I2C bus or the address strap, not the panel —
   the radar still runs without touch.
 - the ESP-Hosted lines for the C6, then `WiFi Connected to AP`. The C6 runs its own
@@ -306,6 +307,11 @@ The display and the UI come up before Wi-Fi does, so a board that draws the rada
 and then reboots for ever is failing at `esp_wifi_init` — the C6 link, not the
 panel. The radar staying up with "Connecting to Wi-Fi..." means the opposite: the
 link works and the credentials did not arrive.
+
+The S3 board's panel also needs the I/O expander: EXIO6 is LCD_VDD_EN, and with it
+low the glass stays black however good the RGB signal is. `tools/paneltest` is a
+standalone firmware that drives only the expander and the panel, cycling solid
+colours — if that works and the radar does not, the fault is above the panel driver.
 
 Three things are only right if the panel agrees with Waveshare's BSP, and each has
 a one-line fix if it does not: the touch axes (tap **+** at the bottom right and

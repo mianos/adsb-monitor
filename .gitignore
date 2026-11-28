@@ -20,3 +20,6 @@ tags
 # coastgen raw Overpass extracts (large, refetchable)
 tools/.cache/
 __pycache__/
+
+# macOS resource forks picked up by tar
+._*

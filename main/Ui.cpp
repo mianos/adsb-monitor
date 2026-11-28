@@ -1581,8 +1581,6 @@ void tick(lv_timer_t*) {
 }
 
 lv_obj_t* plainBox(lv_obj_t* parent) {
-  static int calls = 0;
-  if (++calls % 10 == 0) ESP_LOGI("ui", "plainBox %d", calls);
   lv_obj_t* o = lv_obj_create(parent);
   lv_obj_set_style_radius(o, 0, 0);
   lv_obj_set_style_border_width(o, 0, 0);

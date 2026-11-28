@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
+#include <cstring>
 
 #include "Board.h"
 #include "driver/gpio.h"
@@ -244,22 +245,19 @@ void initPanel() {
   ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel));
 
   s_disp = lv_display_create(board::kWidth, board::kHeight);
+
+  // The panel's own buffers power up white and LVGL only paints what changes, so
+  // clear them before the first frame or the screen boots into a white flash.
+  // Rendering is partial for now: DIRECT mode with these buffers rebooted the
+  // board, and tearing is the lesser fault until that is understood.
+  void* fb[2] = {nullptr, nullptr};
+  ESP_ERROR_CHECK(esp_lcd_rgb_panel_get_frame_buffer(s_panel, 2, &fb[0], &fb[1]));
+  const size_t fbBytes = static_cast<size_t>(board::kWidth) * board::kHeight * sizeof(uint16_t);
+  memset(fb[0], 0, fbBytes);
+  memset(fb[1], 0, fbBytes);
+  esp_lcd_panel_draw_bitmap(s_panel, 0, 0, board::kWidth, board::kHeight, fb[0]);
+
   const Strips strips = allocStrips();
-
-  // Bring-up check: paint the panel through the same path LVGL will use, so a
-  // blank screen says whether the RGB link or the drawing is at fault.
-  uint16_t* probe = static_cast<uint16_t*>(strips.a);
-  for (int colour = 0; colour < 2; ++colour) {
-    const uint16_t px = colour == 0 ? 0xF800 : 0x07E0;  // red, then green
-    for (size_t i = 0; i < strips.bytes / 2; ++i) probe[i] = px;
-    for (int y = 0; y < board::kHeight; y += kBufLines) {
-      const int h = std::min(kBufLines, board::kHeight - y);
-      esp_lcd_panel_draw_bitmap(s_panel, 0, y, board::kWidth, y + h, probe);
-    }
-    ESP_LOGI(TAG, "rgb probe: %s", colour == 0 ? "red" : "green");
-    vTaskDelay(pdMS_TO_TICKS(1500));
-  }
-
   lv_display_set_color_format(s_disp, LV_COLOR_FORMAT_RGB565);
   lv_display_set_buffers(s_disp, strips.a, strips.b, strips.bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
   lv_display_set_flush_cb(s_disp, flush);

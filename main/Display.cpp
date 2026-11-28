@@ -37,7 +37,14 @@ namespace display {
 namespace {
 
 constexpr char TAG[] = "display";
+// Two strips of this many lines, in internal DMA RAM. The 7" board needs the RAM
+// for the Wi-Fi/TLS stacks more than it needs long strips, so it draws 16 at a
+// time there; the 4" panel keeps 40 because its strips are half as wide.
+#if CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
+constexpr int kBufLines = 16;
+#else
 constexpr int kBufLines = 40;
+#endif
 constexpr ledc_channel_t kBlChannel = LEDC_CHANNEL_0;
 
 esp_lcd_panel_handle_t s_panel = nullptr;
@@ -228,7 +235,9 @@ void initPanel() {
   cfg.in_color_format = LCD_COLOR_FMT_RGB565;
   cfg.out_color_format = LCD_COLOR_FMT_RGB565;
   cfg.num_fbs = 2;
-  cfg.bounce_buffer_size_px = board::kWidth * 10;
+  // Bounce buffers live in internal RAM; four lines is enough to keep the DMA fed
+  // without taking 40 KB from the network stacks.
+  cfg.bounce_buffer_size_px = board::kWidth * 4;
   cfg.dma_burst_size = 64;
   cfg.hsync_gpio_num = board::kLcdHsync;
   cfg.vsync_gpio_num = board::kLcdVsync;

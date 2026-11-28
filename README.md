@@ -8,6 +8,8 @@ receiver on the local network.
 
 ![The radar and aircraft list on the display](docs/screenshot.png)
 
+![The same screen on the 7" panel](docs/screenshot-7b.png)
+
 ## What it shows
 
 The screen is landscape, laid out for a case with a round window over the radar

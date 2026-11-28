@@ -50,7 +50,7 @@ fi
 # The 7" board has no SmartConfig, so its Wi-Fi credentials are compiled in
 # (ADS-B monitor -> WiFi SSID). They are written into the generated sdkconfig,
 # which is ignored, rather than into a defaults file that would be committed.
-if [ "$BOARD" = p4 ] && [ -n "$WIFI_SSID" ]; then
+if [ -n "$WIFI_SSID" ]; then
     sed -i '/^CONFIG_ADSB_WIFI_SSID=/d;/^CONFIG_ADSB_WIFI_PASSWORD=/d' "$CONF"
     printf 'CONFIG_ADSB_WIFI_SSID="%s"\nCONFIG_ADSB_WIFI_PASSWORD="%s"\n' "$WIFI_SSID" "${WIFI_PASS:-}" >> "$CONF"
 fi

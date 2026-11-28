@@ -1,6 +1,7 @@
 #include "Display.h"
 
 #include <atomic>
+#include <cstdlib>
 
 #include "Board.h"
 #include "driver/i2c_master.h"
@@ -113,6 +114,31 @@ void readTouch(lv_indev_t*, lv_indev_data_t* data) {
 
 uint32_t tickMs() { return esp_timer_get_time() / 1000; }
 
+// LVGL's two partial-render strips, in internal DMA RAM because the panel reads
+// them directly on the 4" board. Narrower rather than fatal: the 7" screen's
+// strips are twice as wide and the Wi-Fi buffers share that RAM.
+struct Strips {
+  void* a;
+  void* b;
+  size_t bytes;
+};
+
+Strips allocStrips() {
+  for (int lines = kBufLines; lines >= 8; lines /= 2) {
+    const size_t bytes = board::kWidth * lines * sizeof(uint16_t);
+    void* a = heap_caps_malloc(bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    void* b = heap_caps_malloc(bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (a && b) {
+      if (lines != kBufLines) ESP_LOGW(TAG, "%d-line strips: %d did not fit", lines, kBufLines);
+      return {a, b, bytes};
+    }
+    heap_caps_free(a);
+    heap_caps_free(b);
+  }
+  ESP_LOGE(TAG, "no room for the draw buffers");
+  abort();
+}
+
 void lvglTask(void*) {
   while (true) {
     lock();
@@ -191,12 +217,9 @@ void initPanel() {
   ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel));
 
   s_disp = lv_display_create(board::kWidth, board::kHeight);
-  const size_t bytes = board::kWidth * kBufLines * sizeof(uint16_t);
-  void* buf1 = heap_caps_malloc(bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-  void* buf2 = heap_caps_malloc(bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-  assert(buf1 && buf2);
+  const Strips strips = allocStrips();
   lv_display_set_color_format(s_disp, LV_COLOR_FORMAT_RGB565);
-  lv_display_set_buffers(s_disp, buf1, buf2, bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+  lv_display_set_buffers(s_disp, strips.a, strips.b, strips.bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
   lv_display_set_flush_cb(s_disp, flush);
 
   const esp_lcd_dpi_panel_event_callbacks_t cbs = {.on_color_trans_done = onColorDone};
@@ -239,12 +262,9 @@ void initPanel() {
   ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(s_panel, true));
 
   s_disp = lv_display_create(board::kWidth, board::kHeight);
-  const size_t bytes = board::kWidth * kBufLines * sizeof(uint16_t);
-  void* buf1 = heap_caps_malloc(bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-  void* buf2 = heap_caps_malloc(bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-  assert(buf1 && buf2);
+  const Strips strips = allocStrips();
   lv_display_set_color_format(s_disp, LV_COLOR_FORMAT_RGB565);
-  lv_display_set_buffers(s_disp, buf1, buf2, bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+  lv_display_set_buffers(s_disp, strips.a, strips.b, strips.bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
   lv_display_set_flush_cb(s_disp, flush);
 
   const esp_lcd_panel_io_callbacks_t cbs = {.on_color_trans_done = onColorDone};

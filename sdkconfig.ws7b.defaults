@@ -2,8 +2,11 @@
 # flash and 8 MB of octal PSRAM that the board's own examples run at 120 MHz.
 CONFIG_ADSB_BOARD_WAVESHARE_S3_7B=y
 
-CONFIG_SPIRAM_SPEED_120M=y
-CONFIG_SPIRAM_SPEED=120
+# 80 MHz, not the 120 MHz Waveshare list: 120 MHz PSRAM needs 120 MHz flash as
+# well, and without it Kconfig silently falls back to the choice default of 40 MHz
+# (which is what the board ran at until this was noticed).
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_SPEED=80
 
 # The panel scans its frame buffers out of PSRAM, so the code and read-only data
 # go there too, as in Waveshare's own defaults; the bounce buffers stay in SRAM.

@@ -262,6 +262,16 @@ separate build directories and sdkconfigs, so switching does not need a
 `set-target`. On macOS the port is the first `/dev/cu.usbmodem*`; set `PORT` to
 use another (the 7" board enumerates as `/dev/ttyACM*`, a CH343 bridge).
 
+On the `esp-builder` container the panel's node has to be attached from the host,
+because the container's `/dev` is its own tmpfs and a device plugged in afterwards
+never gets one:
+
+```sh
+incus config device add esp-builder tty-acm1 unix-char path=/dev/ttyACM1 major=166 minor=1
+```
+
+The major/minor are the second CH343's, `cat /sys/class/tty/ttyACM1/dev` says which.
+
 After the first USB flash, updates can go over Wi-Fi:
 
 ```sh
@@ -291,6 +301,11 @@ On the 7" board the boot log should say, in this order:
   slave image, which has to match `esp_hosted`; an RPC version mismatch shows there
   and no amount of credentials will fix it.
 - `feed: N aircraft, ... bytes on the wire ...` once a poll succeeds.
+
+The display and the UI come up before Wi-Fi does, so a board that draws the radar
+and then reboots for ever is failing at `esp_wifi_init` — the C6 link, not the
+panel. The radar staying up with "Connecting to Wi-Fi..." means the opposite: the
+link works and the credentials did not arrive.
 
 Three things are only right if the panel agrees with Waveshare's BSP, and each has
 a one-line fix if it does not: the touch axes (tap **+** at the bottom right and

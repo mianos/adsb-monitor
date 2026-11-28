@@ -248,8 +248,9 @@ void initPanel() {
 
   // The panel's own buffers power up white and LVGL only paints what changes, so
   // clear them before the first frame or the screen boots into a white flash.
-  // Rendering is partial for now: DIRECT mode with these buffers rebooted the
-  // board, and tearing is the lesser fault until that is understood.
+  // Rendering is partial for now, which tears: the vendor's tear-free recipe for
+  // this panel is TRIPLE_PARTIAL through esp_lvgl_adapter (demo 17), three buffers
+  // with a diff flush, not the DIRECT mode tried here, which rebooted the board.
   void* fb[2] = {nullptr, nullptr};
   ESP_ERROR_CHECK(esp_lcd_rgb_panel_get_frame_buffer(s_panel, 2, &fb[0], &fb[1]));
   const size_t fbBytes = static_cast<size_t>(board::kWidth) * board::kHeight * sizeof(uint16_t);

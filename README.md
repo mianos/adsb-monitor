@@ -328,6 +328,21 @@ low the glass stays black however good the RGB signal is. `tools/paneltest` is a
 standalone firmware that drives only the expander and the panel, cycling solid
 colours — if that works and the radar does not, the fault is above the panel driver.
 
+Four things about this board cost a long evening, all of them silent failures:
+
+- **The clock settings come as a set.** 120 MHz PSRAM only applies with 120 MHz
+  flash, `SPI_FLASH_HPM_ENA` and a DC-aware bootloader; without them Kconfig falls
+  back to 40 MHz PSRAM without a word, which reads as heavy tearing.
+- **Code must run from PSRAM** (`CONFIG_SPIRAM_XIP_FROM_PSRAM`). With it off the RGB
+  driver's bounce-buffer refill cannot keep up at 30.85 MHz and the panel goes
+  black, even though LVGL renders fine and `/screenshot` shows the radar.
+- **Editing a defaults file changes nothing on an existing sdkconfig.** Delete
+  `sdkconfig.ws7b` before rebuilding, or the old values stay.
+- **Changing the flash clocking changes the bootloader.** Writing only the app in
+  chunks leaves the old loader in place and the ROM reports "Invalid image block".
+  After any clocking change, write `build-ws7b/bootloader/bootloader.bin` at 0x0 and
+  the partition table at 0x8000 as well.
+
 Three things are only right if the panel agrees with Waveshare's BSP, and each has
 a one-line fix if it does not: the touch axes (tap **+** at the bottom right and
 watch the range step in — otherwise the mirror flags in `Display.cpp`), the

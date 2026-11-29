@@ -249,7 +249,7 @@ void initPanel() {
 
   // Out of reset, then let the panel settle before the first frame.
   expanderBit(board::kExpanderPanelRst, true);
-  vTaskDelay(pdMS_TO_TICKS(20));
+  vTaskDelay(pdMS_TO_TICKS(100));
   ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel));
 
   s_disp = lv_display_create(board::kWidth, board::kHeight);
@@ -284,8 +284,12 @@ void initTouch() {
   intCfg.pull_down_en = GPIO_PULLDOWN_ENABLE;
   intCfg.pull_up_en = GPIO_PULLUP_DISABLE;
   ESP_ERROR_CHECK(gpio_config(&intCfg));
+  // Pulse the controller's reset the way the vendor does, and give it time to boot
+  // its firmware before the first I2C probe: 100 ms low, 200 ms after release.
+  expanderBit(board::kExpanderTouchRst, false);
+  vTaskDelay(pdMS_TO_TICKS(100));
   expanderBit(board::kExpanderTouchRst, true);
-  vTaskDelay(pdMS_TO_TICKS(20));
+  vTaskDelay(pdMS_TO_TICKS(200));
 
   esp_lcd_touch_config_t cfg = {};
   cfg.x_max = board::kWidth;
@@ -544,7 +548,10 @@ void init() {
   // The panel's VCOM rail hangs off EXIO6; with it low the glass stays black even
   // though the RGB data is arriving, which reads exactly like a broken panel.
   expanderBit(board::kExpanderLcdVdd, true);
-  vTaskDelay(pdMS_TO_TICKS(20));
+  // A software restart leaves the expander holding whatever it had, so the panel
+  // and touch controller need a real power-up sequence, not a quick one: the
+  // vendor's gives VDD, reset and the controller 50-200 ms each.
+  vTaskDelay(pdMS_TO_TICKS(50));
 #else
   initBacklight();
 #endif

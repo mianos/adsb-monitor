@@ -45,6 +45,9 @@ constexpr int kExpanderLcdVdd = 6;
 // GPIO0 is a red data line on this board, so there is no BOOT key to hold.
 constexpr gpio_num_t kBootKey = GPIO_NUM_NC;
 constexpr bool kHasBootKey = false;
+// ESP-Touch is marginal here (the RGB panel saturates the radio during the
+// handover), so this board also offers the SoftAP portal.
+constexpr bool kWifiPortal = true;
 
 }  // namespace board
 
@@ -69,6 +72,7 @@ constexpr gpio_num_t kTouchInt = GPIO_NUM_NC;
 // Wi-Fi is reset from the page (POST /reset) rather than by holding a key.
 constexpr gpio_num_t kBootKey = GPIO_NUM_NC;
 constexpr bool kHasBootKey = false;
+constexpr bool kWifiPortal = false;
 
 // The panel is natively landscape, so the UI's axes are the panel's.
 constexpr int kPanelW = 1024;
@@ -98,6 +102,7 @@ constexpr gpio_num_t kTouchInt = GPIO_NUM_17;
 
 constexpr gpio_num_t kBootKey = GPIO_NUM_0;
 constexpr bool kHasBootKey = true;
+constexpr bool kWifiPortal = false;
 
 // Panel is 320x480 portrait; the UI runs landscape.
 constexpr int kPanelW = 320;

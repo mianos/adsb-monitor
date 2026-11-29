@@ -33,6 +33,7 @@
 #include "esp_netif_sntp.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
+#include "esp_smartconfig.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -159,7 +160,7 @@ extern "C" void app_main(void) {
     settings.onChange(key, refeed);
   }
 
-  static WiFiManager wifi(nvs, onIpEvent, nullptr);
+  static WiFiManager wifi(nvs, onIpEvent, nullptr, false, board::kWifiPortal);
 #if CONFIG_ADSB_BOARD_WAVESHARE_P4_7B
   // A board that came from other firmware may still say it is provisioned, in
   // which case the SmartConfig path never runs and the credentials are never
@@ -198,6 +199,21 @@ extern "C" void app_main(void) {
     const TickType_t tick = xTaskGetTickCount();
     const ui::Net net = s_net;
     feed::pause(net != ui::Net::Online);
+
+    // On this board the RGB panel and SmartConfig compete for the same memory
+    // bandwidth, and when the app's closing packet is missed the sniffer keeps
+    // running: the join then fails ("no AP found") and the panel stays black. Once
+    // credentials exist, end provisioning and join, once.
+    static bool provisioningDone = false;
+    if (!provisioningDone && net != ui::Net::Online) {
+      wifi_config_t sta = {};
+      if (esp_wifi_get_config(WIFI_IF_STA, &sta) == ESP_OK && sta.sta.ssid[0] != '\0') {
+        ESP_LOGW(TAG, "credentials present: ending SmartConfig and joining");
+        esp_smartconfig_stop();
+        esp_wifi_connect();
+        provisioningDone = true;
+      }
+    }
 
     if (net == ui::Net::Online) {
       lastOnline = tick;

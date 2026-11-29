@@ -17,8 +17,11 @@ CONFIG_SPIRAM_SPEED_120M=y
 CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
 CONFIG_SPIRAM_RODATA=y
-# Only allocations of this size or smaller stay in internal RAM.
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=64
+# The 4" board's threshold, not the vendor demo's 64: at 64 nearly every
+# allocation lands in PSRAM, including the Wi-Fi driver's buffers, and with the RGB
+# panel streaming frames out of that same PSRAM the radio goes late and joins fail.
+# Waveshare's demo can afford 64 because it runs no Wi-Fi.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
 
 CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
 CONFIG_ESP32S3_DATA_CACHE_64KB=y

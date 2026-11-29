@@ -272,6 +272,11 @@ void initPanel() {
   lv_display_set_flush_cb(s_disp, flush);
 
   const esp_lcd_rgb_panel_event_callbacks_t cbs = {.on_color_trans_done = onColorDone};
+
+  // GPIO0 is a green data line here and also the boot strap: at a warm reset it
+  // floats low, the ROM re-enters download mode, and every flash then needed a
+  // power cycle. The pad's pull setting outlives a CPU reset, so hold it high.
+  gpio_set_pull_mode(GPIO_NUM_0, GPIO_PULLUP_ONLY);
   ESP_ERROR_CHECK(esp_lcd_rgb_panel_register_event_callbacks(s_panel, &cbs, s_disp));
 }
 

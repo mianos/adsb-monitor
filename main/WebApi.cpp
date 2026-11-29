@@ -100,6 +100,14 @@ void WebApi::populate_healthz_fields(WebContext*, JsonWrapper& json) {
   const esp_app_desc_t* desc = esp_app_get_description();
   json.AddItem("version", std::string(desc->version));
   json.AddItem("partition", std::string(esp_ota_get_running_partition()->label));
+  // The address itself, so the page can show it on a network with no DNS name.
+  esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  esp_netif_ip_info_t ipInfo = {};
+  char ipText[16] = {};
+  if (sta && esp_netif_get_ip_info(sta, &ipInfo) == ESP_OK && ipInfo.ip.addr != 0 &&
+      esp_ip4addr_ntoa(&ipInfo.ip, ipText, sizeof ipText) != nullptr) {
+    json.AddItem("ip", std::string(ipText));
+  }
   json.AddItem("uptime_s", static_cast<int>(esp_timer_get_time() / 1000000));
   json.AddItem("heap_free", static_cast<int>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
   json.AddItem("heap_min", static_cast<int>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)));

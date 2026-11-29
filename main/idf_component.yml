@@ -1,6 +1,10 @@
 dependencies:
   lvgl/lvgl: "~9.2"
 
+  # So the monitor answers to <hostname>.local on a network with no DNS server of
+  # its own, which is where these boards end up when they are given away.
+  espressif/mdns: "^1.15"
+
   # The 4" board: SPI ST7796 and an FT6336U on I2C.
   espressif/esp_lcd_st7796:
     version: "^1"

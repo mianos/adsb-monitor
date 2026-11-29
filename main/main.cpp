@@ -37,6 +37,7 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "mdns.h"
 #include "nvs_flash.h"
 #include "sdkconfig.h"
 #include "WifiManager.h"
@@ -110,6 +111,25 @@ void initBootKey() {
   }
 }
 
+// <hostname>.local, so the page is reachable on a network with no DNS server of
+// its own — the case for a board given to someone who has no Technitium. It is
+// advisory: if it fails, everything else still works.
+void startMdns() {
+  const char* name = nullptr;
+  esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  if (sta) esp_netif_get_hostname(sta, &name);
+  if (name == nullptr || name[0] == '\0') return;
+  const esp_err_t err = mdns_init();
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "mDNS init: %s", esp_err_to_name(err));
+    return;
+  }
+  mdns_hostname_set(name);
+  mdns_instance_name_set("ADS-B monitor");
+  mdns_service_add(nullptr, "_http", "_tcp", 80, nullptr, 0);
+  ESP_LOGI(TAG, "mDNS: %s.local", name);
+}
+
 }  // namespace
 
 extern "C" void app_main(void) {
@@ -177,7 +197,12 @@ extern "C" void app_main(void) {
 
   static WifiWebContext webCtx(&wifi);
   static WebApi web(&webCtx, settings);
-  if (web.start() != ESP_OK) ESP_LOGE(TAG, "web server failed to start, OTA unavailable");
+  // Served only while the station has an address. The setup portal binds port 80
+  // as well, and the first server to bind keeps it: a device that has lost its
+  // network has to let go of the port before the portal opens, or 192.168.4.1
+  // answers with this page and the portal's own form never appears.
+  bool webUp = false;
+  startMdns();
 
   wifi_config_t sta = {};
   if (esp_wifi_get_config(WIFI_IF_STA, &sta) == ESP_OK && sta.sta.ssid[0] == '\0') {
@@ -200,6 +225,17 @@ extern "C" void app_main(void) {
     const ui::Net net = s_net;
     feed::pause(net != ui::Net::Online);
 
+    if (net == ui::Net::Online && !webUp) {
+      webUp = web.start() == ESP_OK;
+      if (!webUp) ESP_LOGE(TAG, "web server failed to start, OTA unavailable");
+    } else if (net != ui::Net::Online && webUp) {
+      if (web.stop() == ESP_OK) {
+        webUp = false;
+      } else {
+        ESP_LOGW(TAG, "web server did not stop; the portal may not get port 80");
+      }
+    }
+
     // On this board the RGB panel and SmartConfig compete for the same memory
     // bandwidth, and when the app's closing packet is missed the sniffer keeps
     // running: the join then fails ("no AP found") and the panel stays black. Once
@@ -218,8 +254,15 @@ extern "C" void app_main(void) {
     if (net == ui::Net::Online) {
       lastOnline = tick;
     } else if (net == ui::Net::Connecting && tick - lastOnline > kOfflineRestart) {
-      ESP_LOGE(TAG, "offline for 3 min, restarting");
-      esp_restart();
+      // Not while the setup access point is up: a restart would drop the AP in
+      // the middle of someone typing their password, and it would come back
+      // thirty seconds later, on and off forever.
+      if (WiFiManager::portalActive()) {
+        lastOnline = tick;
+      } else {
+        ESP_LOGE(TAG, "offline for 3 min, restarting");
+        esp_restart();
+      }
     }
 
     if (otaPending && net == ui::Net::Online) {
@@ -243,14 +286,18 @@ extern "C" void app_main(void) {
     }
 
     if (net == ui::Net::Unprovisioned) {
-      ui::setNet(net, "Set up Wi-Fi with the ESP-Touch app (v2)");
+      ui::setNet(net, board::kWifiPortal ? "Wi-Fi setup: join \"adsb-setup\"" : "Set up Wi-Fi with the ESP-Touch app (v2)");
+    } else if (net == ui::Net::Connecting && WiFiManager::portalActive()) {
+      // The portal opened either because there were no credentials or because the
+      // stored network stopped answering; the same instruction covers both.
+      ui::setNet(net, "Wi-Fi setup: join \"adsb-setup\"");
     } else if (net == ui::Net::Connecting && tick < pdMS_TO_TICKS(20000)) {
       ui::setNet(net, "Connecting to Wi-Fi...");
-    } else if (net == ui::Net::Connecting && tick < kResetWindow) {
+    } else if (net == ui::Net::Connecting && board::kHasBootKey) {
       // Credentials can be stale, e.g. left in NVS by the board's factory firmware.
-      ui::setNet(net, "Can't join Wi-Fi.\nTo set it up again, hold BOOT for 3 s.");
+      ui::setNet(net, "Can't join Wi-Fi.\nHold BOOT for 3 s to set it up again.");
     } else if (net == ui::Net::Connecting) {
-      ui::setNet(net, "Can't join Wi-Fi.\nTo set it up again, replug, then hold BOOT for 3 s.");
+      ui::setNet(net, "Can't join Wi-Fi.\nUse the web page, Forget Wi-Fi.");
     } else {
       ui::setNet(net, "");
     }

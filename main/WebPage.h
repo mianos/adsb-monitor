@@ -53,6 +53,16 @@ adsb.lol allows 500 requests a day without a key. Headers are visible to anyone 
 </fieldset>
 <button>Save</button><span id="status"></span>
 </form>
+<fieldset><legend>Wi-Fi</legend>
+<p id="wnet" style="margin:.1rem 0 .6rem;font-size:.9rem"></p>
+<button type="button" id="wf" style="background:#b91c1c">Forget Wi-Fi and restart</button>
+<small style="display:block;margin-top:.5rem">Clears the stored network. The monitor comes back as the <b>adsb-setup</b> access point: join it from a phone or laptop and the setup page opens by itself.</small>
+</fieldset>
+<fieldset><legend>Firmware</legend>
+<input id="fwf" type="file" accept=".bin,application/octet-stream">
+<button type="button" id="up" style="margin-top:.6rem">Upload and restart</button><span id="upst"></span>
+<small style="display:block;margin-top:.5rem">The <code>adsb-monitor.bin</code> from a build. It is written to the other OTA slot and the monitor restarts into it; if it never reaches the network it rolls back to this one.</small>
+</fieldset>
 <p><button type="button" id="rb" style="background:#6b7280">Restart</button></p>
 <h2 style="font-size:1.1rem">Aircraft now</h2>
 <table><thead><tr><th>Flight</th><th>Type</th><th>Alt ft</th><th>nm</th><th>Brg</th></tr></thead><tbody id="ac"></tbody></table>
@@ -68,9 +78,15 @@ pt.addEventListener('input',()=>options());
 function fill(c){for(const[k,v]of Object.entries(c)){if(k==='provider'||!f.elements[k])continue;
  if(k==='providers'){let t=v;try{t=JSON.stringify(JSON.parse(v),null,1);}catch(e){}pt.value=t;}else f.elements[k].value=v;}
  options(c.provider);}
-fetch('/config').then(r=>r.json()).then(fill).catch(()=>st.textContent='Could not load settings');
-fetch('/healthz').then(r=>r.json()).then(h=>{document.getElementById('info').textContent=
- 'Firmware '+h.version+' on '+h.partition+', up '+Math.round(h.uptime_s/60)+' min, data from '+h.provider+(h.feed_error?' ('+h.feed_error+')':'');}).catch(()=>{});
+let cfg={},hlt={};
+function info(){const h=hlt,c=cfg;
+ let s='Firmware '+h.version+' on '+h.partition+', up '+Math.round(h.uptime_s/60)+' min, data from '+h.provider+(h.feed_error?' ('+h.feed_error+')':'');
+ const name=c.hostname||'',ip=h.ip||'';
+ const where=(name?'http://'+name+'.local':'')+(name&&ip?' / ':'')+ip;
+ document.getElementById('info').textContent=where?s+' — '+where:s;
+ document.getElementById('wnet').textContent=ip?('On the network at '+ip+(name?' ('+name+'.local)':'')):'Not on a network yet.';}
+fetch('/config').then(r=>r.json()).then(c=>{cfg=c;fill(c);info();}).catch(()=>st.textContent='Could not load settings');
+fetch('/healthz').then(r=>r.json()).then(h=>{hlt=h;info();}).catch(()=>{});
 function loadAircraft(){fetch('/aircraft').then(r=>r.json()).then(d=>{
  const tb=document.getElementById('ac');tb.replaceChildren();
  for(const a of d.aircraft){const tr=document.createElement('tr');
@@ -93,5 +109,27 @@ document.getElementById('rb').addEventListener('click',async()=>{
  st.textContent='Restarting...';
  try{await fetch('/reboot',{method:'POST'});}catch(e){}
  setTimeout(()=>location.reload(),8000);
+});
+document.getElementById('wf').addEventListener('click',async()=>{
+ if(!confirm('Forget the stored Wi-Fi network and restart?'))return;
+ st.textContent='Clearing Wi-Fi...';
+ try{await fetch('/reset',{method:'POST'});}catch(e){}
+ document.getElementById('wnet').textContent='Wi-Fi cleared. Join the "adsb-setup" network; the setup page opens by itself.';
+ document.getElementById('wf').disabled=true;
+});
+document.getElementById('up').addEventListener('click',()=>{
+ const file=document.getElementById('fwf').files[0],out=document.getElementById('upst');
+ if(!file){out.textContent='Choose the .bin first.';return;}
+ if(!confirm('Upload '+file.name+' ('+Math.round(file.size/1024)+' KB) and restart?'))return;
+ const x=new XMLHttpRequest();
+ x.open('POST','/firmware');
+ x.setRequestHeader('Content-Type','application/octet-stream');
+ x.upload.onprogress=e=>{if(e.lengthComputable)out.textContent='Uploading '+Math.round(100*e.loaded/e.total)+'%';};
+ x.onload=()=>{let t=x.responseText;try{t=JSON.parse(t).status||t;}catch(e){}
+  out.textContent=(x.status===200?'Uploaded, restarting into the new image...':'Failed: ')+t;
+  if(x.status===200)setTimeout(()=>location.reload(),20000);};
+ x.onerror=()=>{out.textContent='Upload failed: connection lost (the old image is still running).';};
+ out.textContent='Uploading...';
+ x.send(file);
 });
 </script></body></html>)HTML";

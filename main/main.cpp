@@ -334,6 +334,18 @@ extern "C" void app_main(void) {
 
   while (true) {
     const TickType_t tick = xTaskGetTickCount();
+
+    // Stop the station sleeping between beacons. With modem sleep it advertises
+    // a 300 ms listen interval and this AP - which beacons every 102.4 ms -
+    // transmits into the sleep and gives up: "disconnected, not responding" at
+    // -57 dBm, every few minutes, followed by a rejoin or a three-minute
+    // offline restart. The panel is mains-powered, so the saving bought nothing.
+    static bool psOff = false;
+    if (!psOff && esp_wifi_set_ps(WIFI_PS_NONE) == ESP_OK) {
+      psOff = true;
+      ESP_LOGI(TAG, "Wi-Fi power save off: the station answers every beacon");
+    }
+
     // Ask the interface rather than trusting the event: the IP event handler was
     // seen to never run on this board, which left the UI saying "can't join" and
     // the HTTP server never started, while the console showed the address being

@@ -1,7 +1,9 @@
 #include "Ui.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -9,7 +11,9 @@
 #include <ctime>
 #include <mutex>
 #include <numeric>
+#include <system_error>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "Board.h"
@@ -189,6 +193,9 @@ float s_sweepAngle = 0;  // of the beam, radians clockwise from north; what draw
 struct Row {
   lv_obj_t* obj;
   std::string name, type, alt, gs, trk, dist;
+  // What was actually drawn when a field did not fit its column: LVGL holds the
+  // pointer until the frame is flushed, so it cannot be a temporary.
+  std::string cut;
   lv_color_t color;
 };
 
@@ -1287,21 +1294,11 @@ void rebuildList() {
     }
     const Aircraft& a = *rows[i];
     std::string alt = altText(a) + climbSymbol(a);
-    char buf[12];
     // Unknown speed and track are blank rather than zero, so a column of
     // numbers never lies about an aircraft that is not reporting.
-    std::string gs;
-    if (a.gsKt >= 0) {
-      snprintf(buf, sizeof buf, "%.0f", s.metric ? a.gsKt * 1.852f : a.gsKt);
-      gs = buf;
-    }
-    std::string trk;
-    if (a.hasTrack) {
-      snprintf(buf, sizeof buf, "%03.0f", a.track);
-      trk = buf;
-    }
-    rangeText(buf, sizeof buf, a.distNm, "");
-    const std::string dist = buf;
+    std::string gs = speedText(a.gsKt);
+    std::string trk = a.hasTrack ? trackText(a.track) : std::string();
+    std::string dist = distanceText(a.distNm);
     if (r.name != a.label() || !lv_color_eq(r.color, altColor(a)) || r.alt != alt || r.dist != dist ||
         r.type != a.type || r.gs != gs || r.trk != trk) {
       r.name = a.label();
@@ -1310,7 +1307,7 @@ void rebuildList() {
       r.type = a.type;
       r.gs = std::move(gs);
       r.trk = std::move(trk);
-      r.dist = dist;
+      r.dist = std::move(dist);
       lv_obj_invalidate(r.obj);
     }
     if (lv_obj_has_flag(r.obj, LV_OBJ_FLAG_HIDDEN)) lv_obj_remove_flag(r.obj, LV_OBJ_FLAG_HIDDEN);
@@ -1318,33 +1315,83 @@ void rebuildList() {
   }
 }
 
-// One field of a row, vertically centred. The name is cut to its column rather
-// than wrapped, as a second line would show under the row.
-void rowText(lv_layer_t* layer, const char* text, const lv_font_t* font, lv_color_t color, int x, int y, int w,
-             int h, lv_text_align_t align) {
+// Numbers for the table. to_chars writes into an array it cannot overrun and
+// says where it stopped, so there is no buffer size to get wrong and no
+// truncation to miss; a value that is not finite comes back empty, which the
+// row draws as a gap rather than as a number it made up.
+std::string number(long v) {
+  std::array<char, 24> buf{};  // a 64-bit long is 20 digits at most
+  const auto [end, ec] = std::to_chars(buf.data(), buf.data() + buf.size(), v);
+  return ec == std::errc() ? std::string(buf.data(), end) : std::string();
+}
+
+std::string padded(long v, int width) {
+  std::string text = number(v);
+  if (text.size() < static_cast<std::size_t>(width)) text.insert(0, static_cast<std::size_t>(width) - text.size(), '0');
+  return text;
+}
+
+std::string fixed(float v, int decimals) {
+  if (!std::isfinite(v)) return {};
+  std::array<char, 24> buf{};
+  const auto [end, ec] =
+      std::to_chars(buf.data(), buf.data() + buf.size(), v, std::chars_format::fixed, decimals);
+  return ec == std::errc() ? std::string(buf.data(), end) : std::string();
+}
+
+// Ground speed reads in the units the panel is set to, or blank when the
+// aircraft is not reporting one.
+std::string speedText(float gsKt) {
+  if (!std::isfinite(gsKt) || gsKt < 0) return {};  // lround on a NaN is undefined
+  return number(std::lround(s.metric ? gsKt * 1.852f : gsKt));
+}
+
+// Track on the compass, 000-359, wrapping rather than printing a negative.
+std::string trackText(float track) {
+  if (!std::isfinite(track)) return {};
+  float t = std::fmod(track, 360.0f);
+  if (t < 0) t += 360.0f;
+  return padded(std::lround(t) % 360, 3);
+}
+
+std::string distanceText(float nm) {
+  const float d = distOut(nm);
+  return fixed(d, d < 10 ? 1 : 0);
+}
+
+// Where one cell of the table sits, in screen pixels.
+struct Cell {
+  int x, y, w, h;
+  bool right;  // numbers align on their last digit
+};
+
+// One field of a row, vertically centred. Text wider than its column is cut
+// rather than wrapped, as a second line would show under the row. `cut` is the
+// caller's, because LVGL keeps the draw task's text pointer until the layer is
+// flushed: a local string would be read back after it was destroyed.
+void rowText(lv_layer_t* layer, const std::string& text, const lv_font_t* font, lv_color_t color, const Cell& cell,
+             std::string& cut) {
   lv_draw_label_dsc_t d;
   lv_draw_label_dsc_init(&d);
-  d.text = text;
+  d.text = text.c_str();
   d.font = font;
   d.color = color;
   d.opa = kListOpa;
-  d.align = align;
+  d.align = cell.right ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT;
   d.flag = LV_TEXT_FLAG_EXPAND;
-  // Static for the same reason as the header: the task keeps the pointer.
-  static std::string cut;
   lv_point_t size;
-  lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-  if (size.x > w) {
+  lv_text_get_size(&size, text.c_str(), font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+  if (size.x > cell.w) {
     cut = text;
-    while (!cut.empty() && size.x > w) {
+    while (!cut.empty() && size.x > cell.w) {
       cut.pop_back();
       lv_text_get_size(&size, cut.c_str(), font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     }
     d.text = cut.c_str();
   }
   // With EXPAND the text is laid out at its own width, so align by hand.
-  const int tx = align == LV_TEXT_ALIGN_RIGHT ? x + w - size.x : x;
-  const int ty = y + (h - lv_font_get_line_height(font)) / 2;
+  const int tx = cell.right ? cell.x + cell.w - size.x : cell.x;
+  const int ty = cell.y + (cell.h - lv_font_get_line_height(font)) / 2;
   lv_area_t area = {tx, ty, tx + size.x, ty + lv_font_get_line_height(font)};
   lv_draw_label(layer, &d, &area);
 }
@@ -1361,7 +1408,7 @@ const std::string& rowField(const Row& r, layout::Field f) {
     case layout::Field::Track: return r.trk;
     case layout::Field::Distance: return r.dist;
   }
-  return r.name;
+  std::unreachable();  // -Wswitch names any enumerator added without a case
 }
 
 const lv_font_t* fieldFont(layout::Field f) {
@@ -1374,8 +1421,12 @@ lv_color_t fieldColor(const Row& r, layout::Field f) {
   switch (f) {
     case layout::Field::Callsign: return r.color;
     case layout::Field::Altitude: return kText;
-    default: return kDim;
+    case layout::Field::Type:
+    case layout::Field::Speed:
+    case layout::Field::Track:
+    case layout::Field::Distance: return kDim;
   }
+  std::unreachable();
 }
 
 // A row draws its own fields: each LVGL widget costs a fixed few hundred
@@ -1387,12 +1438,12 @@ void drawRow(lv_event_t* e) {
   lv_area_t box;
   lv_obj_get_coords(r.obj, &box);
   const int x = box.x1 + 3, w = kInnerW - 6;
-  for (int i = 0; i < layout::kColumnCount; ++i) {
+  for (std::size_t i = 0; i < layout::kColumnCount; ++i) {
     const layout::Column& c = layout::kColumns[i];
     const std::string& text = rowField(r, c.field);
     if (text.empty()) continue;
-    rowText(layer, text.c_str(), fieldFont(c.field), fieldColor(r, c.field), x + layout::columnX(i, w), box.y1,
-            layout::columnW(i, w), kRowH, c.right ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT);
+    const Cell cell{x + layout::columnX(i, w), box.y1, layout::columnW(i, w), kRowH, c.right};
+    rowText(layer, text, fieldFont(c.field), fieldColor(r, c.field), cell, r.cut);
   }
 }
 
@@ -1401,19 +1452,21 @@ void drawRow(lv_event_t* e) {
 // It is kept in statics because LVGL holds the draw task's text pointer until
 // the layer is flushed: a stack buffer would be read back after it was gone, and
 // the header would paint whatever had been written over it.
-char s_headerText[layout::kColumnCount][16];
+std::array<std::string, layout::kColumnCount> s_headerText;
+std::string s_headerCut;
 
 void refreshHeader() {
-  for (int i = 0; i < layout::kColumnCount; ++i) {
-    const layout::Column& c = layout::kColumns[i];
-    char* out = s_headerText[i];
-    const size_t len = sizeof s_headerText[i];
-    switch (c.field) {
-      case layout::Field::Altitude: snprintf(out, len, "%s %s", c.header, s.metric ? "m" : "ft"); break;
-      case layout::Field::Speed: snprintf(out, len, "%s %s", c.header, s.metric ? "km/h" : "kt"); break;
-      case layout::Field::Distance: snprintf(out, len, "%s %s", c.header, s.metric ? "km" : "nm"); break;
-      default: snprintf(out, len, "%s", c.header); break;
+  for (std::size_t i = 0; i < layout::kColumnCount; ++i) {
+    std::string text{layout::kColumns[i].header};
+    switch (layout::kColumns[i].field) {
+      case layout::Field::Altitude: text += s.metric ? " m" : " ft"; break;
+      case layout::Field::Speed: text += s.metric ? " km/h" : " kt"; break;
+      case layout::Field::Distance: text += s.metric ? " km" : " nm"; break;
+      case layout::Field::Callsign:
+      case layout::Field::Type:
+      case layout::Field::Track: break;
     }
+    s_headerText[i] = std::move(text);
   }
 }
 
@@ -1422,10 +1475,10 @@ void drawHeader(lv_event_t* e) {
   lv_area_t box;
   lv_obj_get_coords(s_header, &box);
   const int x = box.x1 + 3, w = kInnerW - 6;
-  for (int i = 0; i < layout::kColumnCount; ++i) {
+  for (std::size_t i = 0; i < layout::kColumnCount; ++i) {
     const layout::Column& c = layout::kColumns[i];
-    rowText(layer, s_headerText[i], &lv_font_montserrat_12, kDim, x + layout::columnX(i, w), box.y1,
-            layout::columnW(i, w), layout::kHeaderH, c.right ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT);
+    const Cell cell{x + layout::columnX(i, w), box.y1, layout::columnW(i, w), layout::kHeaderH, c.right};
+    rowText(layer, s_headerText[i], &lv_font_montserrat_12, kDim, cell, s_headerCut);
   }
 }
 

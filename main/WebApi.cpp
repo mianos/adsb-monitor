@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 #include "Board.h"
+#include "CoastRuntime.h"
 #include "Display.h"
 #include "Feed.h"
 #include "LogBuffer.h"
@@ -233,6 +235,10 @@ esp_err_t WebApi::page_get_handler(httpd_req_t* req) {
 esp_err_t WebApi::config_get_handler(httpd_req_t* req) {
   auto* self = static_cast<WebApi*>(req->user_ctx);
   JsonWrapper resp = self->settings_.toJson();
+  char map[128];
+  snprintf(map, sizeof map, "%s, %d lines, %.5f,%.5f", coast::source(), coast::lines,
+           coast::homeLat, coast::homeLon);
+  resp.AddItem("map", map);
   resp.AddItem("hostname", currentHostname());
   return send_json(req, resp);
 }

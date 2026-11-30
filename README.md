@@ -220,6 +220,11 @@ location in the settings is not the one the data was cut for, the coastline is
 not drawn at all rather than drawn in the wrong place. `--tol-px` trades detail
 for size: 0.75 is sharper, 2 is coarser and smaller.
 
+For selling units, where the map has to be made per customer instead of baked at
+build time, see [docs/coastline-service.md](docs/coastline-service.md) — the design
+for a hosted generator, and why the map should become a 7 KB blob rather than part
+of the image. The host it runs on is [docs/setup.md](docs/setup.md).
+
 ## Data providers
 
 The **Provider** menu picks an entry from the **Providers (JSON)** table on the

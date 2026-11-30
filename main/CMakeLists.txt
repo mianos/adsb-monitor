@@ -1,4 +1,4 @@
-idf_component_register(SRCS "main.cpp" "Display.cpp" "SmartConfigP4.cpp" "Feed.cpp" "Ui.cpp" "WebApi.cpp" "LogBuffer.cpp"
+idf_component_register(SRCS "main.cpp" "Display.cpp" "SmartConfigP4.cpp" "Feed.cpp" "Ui.cpp" "WebApi.cpp" "LogBuffer.cpp" "CoastRuntime.cpp"
                        INCLUDE_DIRS "."
                        REQUIRES
                          nvsstoragemanager

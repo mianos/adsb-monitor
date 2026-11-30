@@ -15,6 +15,8 @@ enum class Ground { Hide = 0, Group = 1, Show = 2 };
 
 void init(double homeLat, double homeLon, int radiusNm);
 void setHome(double lat, double lon, int radiusNm);
+// Rebuild the background after the coastline tables change.
+void refreshCoast();
 void setGround(Ground mode);
 // Called on the UI task when the settings view changes the mode, so it can be saved.
 void onGroundChosen(void (*cb)(Ground mode));

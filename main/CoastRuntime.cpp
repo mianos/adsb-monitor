@@ -1,0 +1,354 @@
+#include "CoastRuntime.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#include "CoastData.h"
+#include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_log.h"
+#include "esp_partition.h"
+
+namespace coast {
+namespace {
+
+constexpr const char* TAG = "coast";
+
+// Where the map service lives. A customer's panel is on their network, not ours,
+// so this has to be a public name.
+constexpr const char* kMapUrl = "https://adsb.mianos.com/v1/coast";
+
+constexpr uint32_t kMagic = 0x54534341;  // "ACST", little-endian
+constexpr uint16_t kFormat = 1;
+constexpr size_t kHeaderBytes = 40;
+constexpr size_t kBlobMax = 60 * 1024;
+
+constexpr uint32_t kSlotMagic = 0x31545343;  // "CST1"
+constexpr size_t kSlotSize = 0x10000;        // two slots in the 128 KB partition
+constexpr const char* kPartition = "assets";
+
+struct SlotHead {
+  uint32_t magic;
+  uint32_t seq;
+  uint32_t len;
+};
+
+uint8_t* s_blob = nullptr;  // PSRAM copy of the blob in use
+size_t s_blobLen = 0;
+bool s_fromFlash = false;
+bool s_fetched = false;
+
+uint32_t crc32(const uint8_t* p, size_t n) {
+  uint32_t c = 0xFFFFFFFFu;
+  for (size_t i = 0; i < n; ++i) {
+    c ^= p[i];
+    for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+  }
+  return c ^ 0xFFFFFFFFu;
+}
+
+uint16_t rd16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
+uint32_t rd32(const uint8_t* p) {
+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+         (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+
+const esp_partition_t* partition() {
+  return esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
+                                  static_cast<esp_partition_subtype_t>(0x40), kPartition);
+}
+
+uint8_t* psram(size_t n) {
+  return static_cast<uint8_t*>(heap_caps_malloc(n, MALLOC_CAP_SPIRAM));
+}
+
+// Checks a blob and points the tables at it. `copy` is a PSRAM buffer holding the
+// whole blob; the arrays are addressed inside it, so nothing is duplicated.
+//
+// Everything is validated before a single pointer is written: a rejected blob must
+// not leave the draw code looking into a buffer that is about to be freed.
+bool point(const uint8_t* copy, size_t len) {
+  if (len < kHeaderBytes || len > kBlobMax) return false;
+  if (rd32(copy) != kMagic || rd16(copy + 4) != kFormat || rd16(copy + 6) != kHeaderBytes) {
+    ESP_LOGW(TAG, "not a map: magic %08lx format %u header %u", static_cast<unsigned long>(rd32(copy)),
+             rd16(copy + 4), rd16(copy + 6));
+    return false;
+  }
+  const uint32_t payload = rd32(copy + 8);
+  if (payload + kHeaderBytes != len) {
+    ESP_LOGW(TAG, "length %u does not match the header", static_cast<unsigned>(len));
+    return false;
+  }
+  if (crc32(copy + kHeaderBytes, payload) != rd32(copy + 12)) {
+    ESP_LOGW(TAG, "crc mismatch");
+    return false;
+  }
+  const uint16_t scope = rd16(copy + 24);
+  const uint16_t radius = rd16(copy + 26);
+  const int scales = copy[28];
+  const int spacing = copy[29];
+  const int shades = copy[30];
+  const int nLines = rd16(copy + 32);
+  const int nDelta = rd16(copy + 34);
+  if (scope != kScope || radius != kRadiusPx) {
+    ESP_LOGW(TAG, "cut for another panel: scope %u radius %u", scope, radius);
+    return false;
+  }
+  if (scales != kScales) {
+    ESP_LOGW(TAG, "expects %d ranges, blob has %d", kScales, scales);
+    return false;
+  }
+  if (spacing < 1 || spacing > 8 || shades < 1 || shades > 3) {
+    ESP_LOGW(TAG, "shading out of range: spacing %d count %d", spacing, shades);
+    return false;
+  }
+
+  // The tables, in the order the format declares them, with the same 2-byte
+  // alignment the generator wrote. Adding them up first says whether the blob is
+  // long enough for the counts it claims.
+  const size_t need = 4 * scales + 2 * (scales + 1) + 2 * nLines + 2 * nLines + nLines +
+                      (nLines & 1) + 2 * (nLines + 1) + nDelta;
+  if (need > payload) {
+    ESP_LOGW(TAG, "counts need %u bytes, payload is %u", static_cast<unsigned>(need), payload);
+    return false;
+  }
+  const uint8_t* p = copy + kHeaderBytes;
+  const float* ranges = reinterpret_cast<const float*>(p);
+  for (int i = 0; i < kScales; ++i) {
+    if (std::fabs(ranges[i] - kRangeNm[i]) > 0.01f) {
+      ESP_LOGW(TAG, "range %d is %g nm, the scope draws %g", i, ranges[i], kRangeNm[i]);
+      return false;
+    }
+  }
+
+  // Validated. Point the draw code at it.
+  p += 4 * scales;
+  scaleStart = reinterpret_cast<const uint16_t*>(p);
+  p += 2 * (scales + 1);
+  lineX = reinterpret_cast<const int16_t*>(p);
+  p += 2 * nLines;
+  lineY = reinterpret_cast<const int16_t*>(p);
+  p += 2 * nLines;
+  lineLand = reinterpret_cast<const int8_t*>(p);
+  p += nLines;
+  if (nLines & 1) p += 1;  // keep the u16 table aligned
+  lineDelta = reinterpret_cast<const uint16_t*>(p);
+  p += 2 * (nLines + 1);
+  delta = reinterpret_cast<const int8_t*>(p);
+
+  lines = nLines;
+  lineSpacing = spacing;
+  lineCount = shades;
+  homeLat = static_cast<double>(static_cast<int32_t>(rd32(copy + 16))) / 1e7;
+  homeLon = static_cast<double>(static_cast<int32_t>(rd32(copy + 20))) / 1e7;
+  return true;
+}
+
+}  // namespace
+
+const int16_t* lineX = kLineX;
+const int16_t* lineY = kLineY;
+const int8_t* lineLand = kLineLand;
+const uint16_t* lineDelta = kLineDelta;
+const int8_t* delta = kDelta;
+const uint16_t* scaleStart = kScaleStart;
+int lines = sizeof(kLineX) / sizeof(kLineX[0]);
+int lineSpacing = kLineSpacing;
+int lineCount = kLineCount;
+double homeLat = kHomeLat;
+double homeLon = kHomeLon;
+
+const char* source() {
+  if (s_blob == nullptr) return "compiled";
+  return s_fromFlash ? "flash" : "fetched";
+}
+
+bool fromFlash() { return s_blob != nullptr && s_fromFlash; }
+
+void useCompiled() {
+  lineX = kLineX;
+  lineY = kLineY;
+  lineLand = kLineLand;
+  lineDelta = kLineDelta;
+  delta = kDelta;
+  scaleStart = kScaleStart;
+  lines = sizeof(kLineX) / sizeof(kLineX[0]);
+  lineSpacing = kLineSpacing;
+  lineCount = kLineCount;
+  homeLat = kHomeLat;
+  homeLon = kHomeLon;
+  s_fromFlash = false;
+}
+
+bool adopt(const uint8_t* blob, size_t len) {
+  uint8_t* copy = psram(len);
+  if (copy == nullptr) {
+    ESP_LOGW(TAG, "no PSRAM for %u bytes", static_cast<unsigned>(len));
+    return false;
+  }
+  memcpy(copy, blob, len);
+  if (!point(copy, len)) {
+    heap_caps_free(copy);
+    return false;
+  }
+  if (s_blob != nullptr) heap_caps_free(s_blob);
+  s_blob = copy;
+  s_blobLen = len;
+  s_fromFlash = false;
+  s_fetched = true;
+  return true;
+}
+
+bool matches(double lat, double lon) {
+  constexpr double kDegPerNm = 1.0 / 60.0;
+  const double dlat = lat - homeLat;
+  double dlon = lon - homeLon;
+  while (dlon > 180.0) dlon -= 360.0;
+  while (dlon < -180.0) dlon += 360.0;
+  const double nm = std::sqrt(dlat * dlat + dlon * dlon * std::cos(lat * 3.14159265 / 180.0) *
+                                                   std::cos(lat * 3.14159265 / 180.0)) /
+                    kDegPerNm;
+  return nm < 0.1;
+}
+
+bool restore() {
+  const esp_partition_t* part = partition();
+  if (part == nullptr) {
+    ESP_LOGI(TAG, "no %s partition; the compiled map is all there is", kPartition);
+    return false;
+  }
+  bool loaded = false;
+  uint32_t bestSeq = 0;
+  uint8_t* best = nullptr;
+  size_t bestLen = 0;
+  for (size_t slot = 0; slot < 2; ++slot) {
+    SlotHead head = {};
+    if (esp_partition_read(part, slot * kSlotSize, &head, sizeof head) != ESP_OK) continue;
+    if (head.magic != kSlotMagic || head.len < kHeaderBytes || head.len > kSlotSize - sizeof head) {
+      continue;
+    }
+    uint8_t* buf = psram(head.len);
+    if (buf == nullptr) continue;
+    if (esp_partition_read(part, slot * kSlotSize + sizeof head, buf, head.len) != ESP_OK) {
+      heap_caps_free(buf);
+      continue;
+    }
+    // A slot that fails its check is skipped, which is the whole point of keeping
+    // two: a torn write costs the newer map, not the old one.
+    if (point(buf, head.len) && (!loaded || head.seq > bestSeq)) {
+      if (best != nullptr) heap_caps_free(best);
+      best = buf;
+      bestLen = head.len;
+      bestSeq = head.seq;
+      loaded = true;
+    } else {
+      heap_caps_free(buf);
+    }
+  }
+  if (!loaded) {
+    useCompiled();
+    return false;
+  }
+  if (s_blob != nullptr) heap_caps_free(s_blob);
+  s_blob = best;
+  s_blobLen = bestLen;
+  s_fromFlash = true;
+  s_fetched = false;
+  ESP_LOGI(TAG, "map restored from flash: %.5f,%.5f, %d lines", homeLat, homeLon, lines);
+  return true;
+}
+
+bool persist(const uint8_t* blob, size_t len) {
+  if (len < kHeaderBytes || len > kSlotSize - sizeof(SlotHead)) return false;
+  const esp_partition_t* part = partition();
+  if (part == nullptr) return false;
+
+  SlotHead heads[2] = {};
+  for (size_t slot = 0; slot < 2; ++slot) {
+    esp_partition_read(part, slot * kSlotSize, &heads[slot], sizeof(SlotHead));
+  }
+  const bool slot0Valid = heads[0].magic == kSlotMagic && heads[0].len != 0;
+  const bool slot1Valid = heads[1].magic == kSlotMagic && heads[1].len != 0;
+  size_t target = 1;
+  if (slot0Valid && (!slot1Valid || heads[0].seq <= heads[1].seq)) target = 1;
+  else target = 0;
+  const uint32_t newest = slot0Valid && (!slot1Valid || heads[0].seq > heads[1].seq)
+                              ? heads[0].seq
+                              : (slot1Valid ? heads[1].seq : 0);
+  const uint32_t seq = newest + 1;
+
+  const size_t offset = target * kSlotSize;
+  const size_t sectors = (sizeof(SlotHead) + len + 4095) / 4096;
+  if (esp_partition_erase_range(part, offset, sectors * 4096) != ESP_OK) return false;
+  const SlotHead head = {kSlotMagic, seq, static_cast<uint32_t>(len)};
+  if (esp_partition_write(part, offset, &head, sizeof head) != ESP_OK) return false;
+  if (esp_partition_write(part, offset + sizeof head, blob, len) != ESP_OK) return false;
+
+  // Read it back rather than trusting the write.
+  SlotHead back = {};
+  if (esp_partition_read(part, offset, &back, sizeof back) != ESP_OK) return false;
+  if (back.magic != kSlotMagic || back.len != len || back.seq != seq) return false;
+  ESP_LOGI(TAG, "map stored in slot %u (%u bytes, seq %lu)", static_cast<unsigned>(target),
+           static_cast<unsigned>(len), static_cast<unsigned long>(seq));
+  s_fromFlash = true;
+  return true;
+}
+
+bool fetch(double lat, double lon, size_t* bytes) {
+  static char url[320];
+  static_assert(kScales == 4, "the query lists the four ranges by name");
+  snprintf(url, sizeof url,
+           "%s?lat=%.7f&lon=%.7f&scope=%d&radius=%d&ranges=%g,%g,%g,%g&spacing=%d"
+           "&shade=5,10,25&v=1",
+           kMapUrl, lat, lon, kScope, kRadiusPx, kRangeNm[0], kRangeNm[1], kRangeNm[2],
+           kRangeNm[3], lineSpacing);
+
+  static uint8_t* buf = nullptr;
+  if (buf == nullptr) buf = psram(kBlobMax);
+  if (buf == nullptr) return false;
+
+  esp_http_client_config_t cfg = {};
+  cfg.url = url;
+  cfg.timeout_ms = 90000;  // a cold map can take a minute at the far end
+  cfg.crt_bundle_attach = esp_crt_bundle_attach;
+  cfg.buffer_size = 2048;
+  cfg.buffer_size_tx = 512;
+  esp_http_client_handle_t client = esp_http_client_init(&cfg);
+  if (client == nullptr) return false;
+  esp_http_client_set_header(client, "User-Agent", "adsb-monitor/1 (esp32)");
+
+  bool ok = false;
+  size_t got = 0;
+  if (esp_http_client_open(client, 0) == ESP_OK) {
+    esp_http_client_fetch_headers(client);
+    const int status = esp_http_client_get_status_code(client);
+    if (status == 200) {
+      for (;;) {
+        const int n = esp_http_client_read(client, reinterpret_cast<char*>(buf) + got,
+                                           static_cast<int>(kBlobMax - got));
+        if (n <= 0) break;
+        got += static_cast<size_t>(n);
+        if (got >= kBlobMax) break;
+      }
+      ok = got >= kHeaderBytes && adopt(buf, got);
+      if (!ok) {
+        ESP_LOGW(TAG, "map rejected (%u bytes)", static_cast<unsigned>(got));
+      } else if (!persist(buf, got)) {
+        // Still drawable, just not kept: the next boot fetches it again.
+        ESP_LOGW(TAG, "map adopted but not stored in flash");
+      }
+    } else {
+      ESP_LOGW(TAG, "map service said %d", status);
+    }
+  } else {
+    ESP_LOGW(TAG, "map service unreachable");
+  }
+  esp_http_client_close(client);
+  esp_http_client_cleanup(client);
+  if (ok && bytes != nullptr) *bytes = got;
+  return ok;
+}
+
+}  // namespace coast

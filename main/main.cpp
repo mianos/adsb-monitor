@@ -15,6 +15,7 @@
 #include <string>
 
 #include "Board.h"
+#include "CoastRuntime.h"
 #include "Display.h"
 #include "Feed.h"
 #include "LogBuffer.h"
@@ -56,6 +57,46 @@ constexpr TickType_t kOtaVerifyTimeout = pdMS_TO_TICKS(120000);
 constexpr TickType_t kOfflineRestart = pdMS_TO_TICKS(3 * 60 * 1000);
 
 std::atomic<ui::Net> s_net{ui::Net::Connecting};
+
+// A coastline fetched for the configured location, so moving the panel is a
+// settings change rather than a reflash. One task, woken with a coordinate pair.
+TaskHandle_t s_mapTask = nullptr;
+Settings* s_settings = nullptr;
+
+// The task reads the location when it wakes rather than taking it as an argument:
+// a /config save applies latitude and longitude one field at a time, so a hook on
+// the first would post a map for the old longitude.
+void requestMap() {
+  if (s_mapTask != nullptr) xTaskNotifyGive(s_mapTask);
+}
+
+void mapTask(void*) {
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    vTaskDelay(pdMS_TO_TICKS(600));  // let the rest of the save land
+    if (s_settings == nullptr) continue;
+    const feed::Config c = s_settings->feedConfig();
+    const double lat = c.lat, lon = c.lon;
+    if (coast::matches(lat, lon)) continue;
+    // A fetch before the radio is up is just a DNS failure; give it five minutes.
+    for (int waited = 0; waited < 300 && s_net != ui::Net::Online; waited += 3) {
+      vTaskDelay(pdMS_TO_TICKS(3000));
+    }
+    size_t bytes = 0;
+    bool ok = false;
+    for (int attempt = 0; attempt < 3 && !ok; ++attempt) {
+      ok = coast::fetch(lat, lon, &bytes);
+      if (!ok) vTaskDelay(pdMS_TO_TICKS(15000));
+    }
+    if (ok) {
+      ESP_LOGI("map", "coastline for %.5f,%.5f installed: %u bytes, %d lines", lat, lon,
+               static_cast<unsigned>(bytes), coast::lines);
+      ui::refreshCoast();
+    } else {
+      ESP_LOGW("map", "no coastline for %.5f,%.5f; the old map stays", lat, lon);
+    }
+  }
+}
 
 // The HTTP server is started from its own task: httpd_start plus the routing
 // table needs more stack than the main loop has to spare, and overflowing it
@@ -165,6 +206,9 @@ extern "C" void app_main(void) {
   settings.log();
   applyTz(settings.tz);
 
+  // A map stored by an earlier run is in place before anything is drawn.
+  coast::restore();
+
   display::init();
   display::setBrightness(settings.brightness);
   const feed::Config feedCfg = settings.feedConfig();
@@ -205,6 +249,15 @@ extern "C" void app_main(void) {
   for (const char* key : {"latitude", "longitude", "radius_nm", "provider", "providers"}) {
     settings.onChange(key, refeed);
   }
+
+  // The location is the only thing anyone has to change: saving it asks for the
+  // matching coastline, and the panel keeps working while it arrives.
+  s_settings = &settings;
+  const auto wantMap = [] { requestMap(); };
+  settings.onChange("latitude", wantMap);
+  settings.onChange("longitude", wantMap);
+  xTaskCreate(mapTask, "coast_map", 8192, nullptr, 3, &s_mapTask);
+  if (!coast::matches(feedCfg.lat, feedCfg.lon)) requestMap();
 
   static WiFiManager wifi(nvs, onIpEvent, nullptr, false, board::kWifiPortal);
 #if CONFIG_ADSB_BOARD_WAVESHARE_P4_7B

@@ -14,6 +14,7 @@
 
 #include "Board.h"
 #include "CoastData.h"
+#include "CoastRuntime.h"
 #include "Display.h"
 #include "Feed.h"
 #include "Geo.h"
@@ -704,10 +705,10 @@ BgKey s_bgKey{-1, false, false, 0, 0};
 template <typename OnSegment>
 void walkCoast(int scale, OnSegment&& onSegment) {
   const int cx = kScope / 2, cy = kScope / 2;  // the table is pixels from here
-  for (int i = coast::kScaleStart[scale]; i < coast::kScaleStart[scale + 1]; ++i) {
-    int x = cx + coast::kLineX[i], y = cy + coast::kLineY[i];
-    for (int d = coast::kLineDelta[i]; d < coast::kLineDelta[i + 1]; d += 2) {
-      const int nx = x + coast::kDelta[d], ny = y + coast::kDelta[d + 1];
+  for (int i = coast::scaleStart[scale]; i < coast::scaleStart[scale + 1]; ++i) {
+    int x = cx + coast::lineX[i], y = cy + coast::lineY[i];
+    for (int d = coast::lineDelta[i]; d < coast::lineDelta[i + 1]; d += 2) {
+      const int nx = x + coast::delta[d], ny = y + coast::delta[d + 1];
       onSegment(i, x, y, nx, ny);
       x = nx;
       y = ny;
@@ -744,7 +745,7 @@ constexpr int kMaxSegments = 1024;  // the harbour put 10 nm at 775 segments
 // Free land needed by the furthest parallel, in pixels from the shore, and the
 // few pixels nearest the shore that the walk ignores because the simplified
 // coastline wanders within them.
-constexpr int kShadeRoom = coast::kLineSpacing * (coast::kLineCount - 1) + 1;
+int shadeRoom() { return coast::lineSpacing * (coast::lineCount - 1) + 1; }
 // One harbour ring's points, gathered for the water fill.
 constexpr int kMaxRing = 4096;
 int16_t s_ringX[kMaxRing];
@@ -778,12 +779,13 @@ uint8_t s_roomSmooth[kMaxSegments];
 // skipped pixel grazed it.
 void drawCoast(int scale) {
   const uint16_t colour = lv_color_to_u16(kCoast);
-  static_assert(coast::kLineCount == 3, "kCoastHash needs one shade per parallel");
-  uint16_t shades[coast::kLineCount];  // inland ramp, one shade per parallel, lightest first
-  for (int i = 0; i < coast::kLineCount; ++i) shades[i] = lv_color_to_u16(kCoastHash[i]);
+  static_assert(sizeof kCoastHash / sizeof kCoastHash[0] == 3, "one shade per parallel");
+  const int shades_n = std::min(coast::lineCount, 3);
+  uint16_t shades[3];  // inland ramp, one shade per parallel, lightest first
+  for (int i = 0; i < shades_n; ++i) shades[i] = lv_color_to_u16(kCoastHash[i]);
   const auto inked = [&](uint16_t c) {
     if (c == colour) return true;
-    for (int i = 0; i < coast::kLineCount; ++i) {
+    for (int i = 0; i < shades_n; ++i) {
       if (c == shades[i]) return true;
     }
     return false;
@@ -799,15 +801,15 @@ void drawCoast(int scale) {
   }
   if (s_water != nullptr) {
     memset(s_water, 0, kScope * kScope);
-    for (int i = coast::kScaleStart[scale]; i < coast::kScaleStart[scale + 1]; ++i) {
-      if (coast::kLineLand[i] != 0) continue;  // coast lines carry a side; harbour rings do not
+    for (int i = coast::scaleStart[scale]; i < coast::scaleStart[scale + 1]; ++i) {
+      if (coast::lineLand[i] != 0) continue;  // coast lines carry a side; harbour rings do not
       int n = 0;
-      int x = kScope / 2 + coast::kLineX[i], y = kScope / 2 + coast::kLineY[i];
+      int x = kScope / 2 + coast::lineX[i], y = kScope / 2 + coast::lineY[i];
       s_ringX[n] = static_cast<int16_t>(x);
       s_ringY[n++] = static_cast<int16_t>(y);
-      for (int d = coast::kLineDelta[i]; d < coast::kLineDelta[i + 1] && n < kMaxRing; d += 2) {
-        x += coast::kDelta[d];
-        y += coast::kDelta[d + 1];
+      for (int d = coast::lineDelta[i]; d < coast::lineDelta[i + 1] && n < kMaxRing; d += 2) {
+        x += coast::delta[d];
+        y += coast::delta[d + 1];
         s_ringX[n] = static_cast<int16_t>(x);
         s_ringY[n++] = static_cast<int16_t>(y);
       }
@@ -859,7 +861,7 @@ void drawCoast(int scale) {
     if (len <= 0.0f) return false;
     // y runs down the scope, so the left of the walk — where the land is — is
     // (dy, -dx).
-    const float side = static_cast<float>(coast::kLineLand[i]);
+    const float side = static_cast<float>(coast::lineLand[i]);
     if (side == 0.0f) return false;  // 0: no shading on this line
     ux = side * dy / len;
     uy = -side * dx / len;
@@ -874,16 +876,16 @@ void drawCoast(int scale) {
   walkCoast(scale, [&](int i, int x, int y, int nx, int ny) {
     if (segs >= kMaxSegments) return;
     float ux = 0.0f, uy = 0.0f;
-    uint8_t room = static_cast<uint8_t>(kShadeRoom);
+    uint8_t room = static_cast<uint8_t>(shadeRoom());
     if (landward(i, x, y, nx, ny, ux, uy)) {
       const float mx = 0.5f * static_cast<float>(x + nx);
       const float my = 0.5f * static_cast<float>(y + ny);
-      for (int d = coast::kLineSpacing + 1; d <= kShadeRoom + coast::kLineSpacing; ++d) {
+      for (int d = coast::lineSpacing + 1; d <= shadeRoom() + coast::lineSpacing; ++d) {
         const int px = static_cast<int>(lroundf(mx + ux * d));
         const int py = static_cast<int>(lroundf(my + uy * d));
         if (px < 0 || px >= kScope || py < 0 || py >= kScope) break;
         if (inked(s_bgPixels[py * kScope + px])) {
-          room = static_cast<uint8_t>(d - coast::kLineSpacing);
+          room = static_cast<uint8_t>(d - coast::lineSpacing);
           break;
         }
       }
@@ -897,12 +899,12 @@ void drawCoast(int scale) {
     s_roomSmooth[k] = room;
   }
 
-  for (int l = 0; l < coast::kLineCount; ++l) {
-    const int off = coast::kLineSpacing * (l + 1);
-    const int need = off - coast::kLineSpacing;  // free steps needed past the first line
+  for (int l = 0; l < coast::lineCount; ++l) {
+    const int off = coast::lineSpacing * (l + 1);
+    const int need = off - coast::lineSpacing;  // free steps needed past the first line
     int seg = 0;
     walkCoast(scale, [&](int i, int x, int y, int nx, int ny) {
-      const uint8_t room = segs > 0 ? s_roomSmooth[std::min(seg, segs - 1)] : kShadeRoom;
+      const uint8_t room = segs > 0 ? s_roomSmooth[std::min(seg, segs - 1)] : shadeRoom();
       ++seg;
       if (room < need) return;
       float ux = 0.0f, uy = 0.0f;
@@ -922,7 +924,7 @@ void drawCoast(int scale) {
 // coast in the wrong place or at the wrong size. Draw nothing rather than that.
 bool coastApplies() {
   float dist, bearing;
-  geo::rangeBearing(s.homeLat, s.homeLon, coast::kHomeLat, coast::kHomeLon, dist, bearing);
+  geo::rangeBearing(s.homeLat, s.homeLon, coast::homeLat, coast::homeLon, dist, bearing);
   return dist < 0.1f && std::abs(coast::kRangeNm[rangeIndex(viewNm())] - viewNm()) < 0.5f;
 }
 
@@ -1693,6 +1695,12 @@ lv_obj_t* button(lv_obj_t* parent, const char* text, const lv_font_t* font, int 
 }
 
 }  // namespace
+
+// A different map is loaded than the one the last background was painted from.
+// The key covers where the scope is, not which tables were used, so nudge it and
+// let the next tick rebuild — otherwise a fetch for the same place leaves the old
+// coast on screen.
+void refreshCoast() { s_bgKey.nm = -2.0f; }
 
 void init(double homeLat, double homeLon, int radiusNm) {
   display::Guard lock;

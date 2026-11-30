@@ -1,5 +1,6 @@
 #include "CoastRuntime.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -322,17 +323,30 @@ bool fetch(double lat, double lon, size_t* bytes) {
   bool ok = false;
   size_t got = 0;
   if (esp_http_client_open(client, 0) == ESP_OK) {
-    esp_http_client_fetch_headers(client);
+    // The length up front, because a read may return 0 with more to come: treating
+    // that as end-of-body is what silently truncated a 19 KB map to 8 KB.
+    const int announced = esp_http_client_fetch_headers(client);
     const int status = esp_http_client_get_status_code(client);
     if (status == 200) {
-      for (;;) {
+      const size_t want = announced > 0 ? static_cast<size_t>(announced) : kBlobMax;
+      int stalls = 0;
+      while (got < want && got < kBlobMax && stalls < 25) {
+        const size_t room = std::min(kBlobMax - got, want - got);
         const int n = esp_http_client_read(client, reinterpret_cast<char*>(buf) + got,
-                                           static_cast<int>(kBlobMax - got));
-        if (n <= 0) break;
-        got += static_cast<size_t>(n);
-        if (got >= kBlobMax) break;
+                                           static_cast<int>(room));
+        if (n > 0) {
+          got += static_cast<size_t>(n);
+          stalls = 0;
+          continue;
+        }
+        if (esp_http_client_is_complete_data_received(client)) break;
+        vTaskDelay(pdMS_TO_TICKS(20));
+        ++stalls;
       }
-      ok = got >= kHeaderBytes && adopt(buf, got);
+      const bool whole = announced > 0 ? got == static_cast<size_t>(announced)
+                                       : esp_http_client_is_complete_data_received(client);
+      if (!whole) ESP_LOGW(TAG, "short read: %u of %d bytes", static_cast<unsigned>(got), announced);
+      ok = whole && got >= kHeaderBytes && adopt(buf, got);
       if (!ok) {
         ESP_LOGW(TAG, "map rejected (%u bytes)", static_cast<unsigned>(got));
       } else if (!persist(buf, got)) {

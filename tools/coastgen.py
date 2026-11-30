@@ -834,14 +834,37 @@ def main():
         # land at 25 nm, so they smear a harbour instead of shading it.
         shade = any(abs(r - q) < 1e-6 for q in args.shade_ranges)
         side = args.land_side if shade else 0
+
+        def has_room(line):
+            """Whether three parallels at this spacing fit inside the feature.
+
+            A small island fills up solid and reads as a blob rather than as
+            shading — New York has hundreds of them, and they turned the scope
+            into a dark mass. Anything shorter than six spacings across stays
+            unshaded and is drawn as a plain outline.
+            """
+            xs = [p[0] for p in line]
+            ys = [p[1] for p in line]
+            return math.hypot(max(xs) - min(xs), max(ys) - min(ys)) >= 6 * args.line_spacing
+
         # Harbour rings are never shaded. Their bays are a few pixels wide, so a
         # band running inland from both banks fills the water and the port reads
         # as land — the one thing the coastline is there to prevent.
-        sides = [side] * len(coast_lines) + [0] * len(shore_lines)
+        sides = ([side if has_room(l) else 0 for l in coast_lines]
+                 + [0] * len(shore_lines))
         scales.append({"range": r, "lines": lines, "sides": sides,
                        "coast": len(coast_lines), "shore": len(shore_lines)})
         summary.append(f"{r:g} nm {len(lines)} lines ({len(coast_lines)} coast, "
                        f"{len(shore_lines)} harbour) {sum(len(l) for l in lines)} points")
+
+    # How many parallels the shading gets is a property of the coast, not a taste:
+    # three bands across Sydney's open water read as a gradient, three across New
+    # York's islands fill every channel between them and the scope turns to mud.
+    total_lines = sum(len(sc["lines"]) for sc in scales)
+    bands = 3 if total_lines <= 120 else (2 if total_lines <= 300 else 1)
+    if bands != args.line_count:
+        print(f"  shading  {total_lines} lines of coast -> {bands} parallel(s)")
+        args.line_count = bands
 
     counts = "; ".join(summary)
     tables = build_tables(scales, args)

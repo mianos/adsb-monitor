@@ -66,8 +66,8 @@ def _generator_hash() -> str:
 
 
 def _key(lat: float, lon: float, scope: int, radius: int, ranges: str,
-         spacing: int, shade: str) -> str:
-    raw = (f"{lat:.5f}|{lon:.5f}|{scope}|{radius}|{ranges}|{spacing}|{shade}"
+         spacing: int, bands: int, shade: str) -> str:
+    raw = (f"{lat:.5f}|{lon:.5f}|{scope}|{radius}|{ranges}|{spacing}|{bands}|{shade}"
            f"|{_generator_hash()}")
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
@@ -87,7 +87,7 @@ def _parse_ranges(text: str) -> list[float]:
 
 
 def _generate(key: str, lat: float, lon: float, scope: int, radius: int,
-              ranges: list[float], spacing: int, shade: str) -> Path:
+              ranges: list[float], spacing: int, bands: int, shade: str) -> Path:
     """Run the generator into a temporary directory, then move it into place.
 
     A half-written map never appears under a real key: the rename is the commit.
@@ -105,6 +105,7 @@ def _generate(key: str, lat: float, lon: float, scope: int, radius: int,
            "--ranges", ",".join(f"{r:g}" for r in ranges),
            "--scope", str(scope), "--radius-px", str(radius),
            "--line-spacing", str(spacing), "--shade-ranges", shade,
+           *(["--line-count", str(bands)] if bands else []),
            "--format", "bin", "--out", str(tmp / "coast.bin"),
            "--preview-dir", str(tmp), "--cache", str(OVERPASS)]
     started = time.time()
@@ -126,8 +127,8 @@ def _generate(key: str, lat: float, lon: float, scope: int, radius: int,
     return final
 
 
-def _build(lat, lon, scope, radius, ranges, spacing, shade):
-    key = _key(lat, lon, scope, radius, ranges, spacing, shade)
+def _build(lat, lon, scope, radius, ranges, spacing, bands, shade):
+    key = _key(lat, lon, scope, radius, ranges, spacing, bands, shade)
     final = MAPS / key
     blob = final / "coast.bin"
     if blob.exists():
@@ -135,7 +136,7 @@ def _build(lat, lon, scope, radius, ranges, spacing, shade):
     with _lock(key):
         if not blob.exists():
             _generate(key, lat, lon, scope, radius,
-                      [float(r) for r in ranges.split(",")], spacing, shade)
+                      [float(r) for r in ranges.split(",")], spacing, bands, shade)
         return key, final / "coast.bin", True
 
 
@@ -153,11 +154,14 @@ def coast(lat: float = Query(..., ge=-90, le=90),
           radius: int = Query(290, ge=50, le=600),
           ranges: str = Query("5,10,25,50"),
           spacing: int = Query(4, ge=1, le=10),
+          bands: int = Query(0, ge=0, le=3,
+                             description="parallels inland; 0 lets the generator decide "
+                                         "from how much coastline there is"),
           shade: str = Query("5,10,25"),
           v: int = Query(1, ge=1, le=1)):
     """The blob the panel writes to flash. 7 KB, little-endian, CRC32 checked."""
     _parse_ranges(ranges)
-    key, path, built = _build(lat, lon, scope, radius, ranges, spacing, shade)
+    key, path, built = _build(lat, lon, scope, radius, ranges, spacing, bands, shade)
     data = path.read_bytes()
     lines = int.from_bytes(data[32:34], "little")
     return Response(data, media_type="application/octet-stream", headers={
@@ -178,10 +182,11 @@ def console_generate(lat: float = Query(..., ge=-90, le=90),
                      radius: int = Query(290, ge=50, le=600),
                      ranges: str = Query("5,10,25,50"),
                      spacing: int = Query(4, ge=1, le=10),
+                     bands: int = Query(0, ge=0, le=3),
                      shade: str = Query("5,10,25")):
     wanted = _parse_ranges(ranges)
     started = time.time()
-    key, path, built = _build(lat, lon, scope, radius, ranges, spacing, shade)
+    key, path, built = _build(lat, lon, scope, radius, ranges, spacing, bands, shade)
     data = path.read_bytes()
     lines = int.from_bytes(data[32:34], "little")
     previews = []
@@ -189,7 +194,7 @@ def console_generate(lat: float = Query(..., ge=-90, le=90),
         png = MAPS / key / f"coastline-{r:g}nm.png"
         if png.exists():
             previews.append({"range": r, "url": f"/previews/{key}/coastline-{r:g}nm.png"})
-    return {"key": key, "bytes": len(data), "lines": lines,
+    return {"key": key, "bytes": len(data), "lines": lines, "bands": data[30],
             "cached": not built, "elapsed_s": round(time.time() - started, 1),
             "blob_url": f"/blobs/{key}.bin", "previews": previews,
             "lat": lat, "lon": lon, "scope": scope, "ranges": wanted}
@@ -281,6 +286,7 @@ HTML = """<!doctype html>
       <div><label for="scope">scope px</label><input id="scope" value="600"></div>
       <div><label for="ranges">ranges nm</label><input id="ranges" value="5,10,25,50"></div>
       <div><label for="spacing">line spacing</label><input id="spacing" value="4"></div>
+      <div><label for="bands">bands (0 auto)</label><input id="bands" value="0"></div>
       <div><label for="shade">shade ranges</label><input id="shade" value="5,10,25"></div>
     </div>
     <div class="actions">
@@ -307,7 +313,8 @@ const $ = (id) => document.getElementById(id);
 const params = () => new URLSearchParams({
   lat: $('lat').value.trim(), lon: $('lon').value.trim(),
   scope: $('scope').value.trim(), ranges: $('ranges').value.trim(),
-  spacing: $('spacing').value.trim(), shade: $('shade').value.trim(),
+  spacing: $('spacing').value.trim(), bands: $('bands').value.trim(),
+  shade: $('shade').value.trim(),
 });
 
 async function generate() {
@@ -323,7 +330,8 @@ async function generate() {
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || r.statusText);
     $('r-size').textContent = d.bytes.toLocaleString() + ' bytes';
-    $('r-lines').textContent = d.lines + ' lines across ' + d.ranges.join(', ') + ' nm';
+    $('r-lines').textContent = d.lines + ' lines across ' + d.ranges.join(', ') + ' nm, '
+      + d.bands + ' band' + (d.bands === 1 ? '' : 's');
     $('r-key').textContent = d.key;
     $('r-time').textContent = ((performance.now() - started) / 1000).toFixed(1) + ' s'
       + (d.cached ? ' (cached)' : ' (generated)');

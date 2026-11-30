@@ -590,6 +590,13 @@ void setBrightness(int percent) {
 #endif
 }
 
+void prepareReboot() {
+#if CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
+  expanderBit(board::kExpanderLcdVdd, false);
+  vTaskDelay(pdMS_TO_TICKS(50));
+#endif
+}
+
 bool lock(uint32_t timeoutMs) {
   const TickType_t ticks = timeoutMs == UINT32_MAX ? portMAX_DELAY : pdMS_TO_TICKS(timeoutMs);
   return xSemaphoreTakeRecursive(s_mutex, ticks) == pdTRUE;

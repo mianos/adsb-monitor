@@ -10,6 +10,12 @@ namespace display {
 
 void init();
 void setBrightness(int percent);  // 1-100
+// Cuts the panel's power before a restart. On the 7" board GPIO0 is both a green
+// data line and the ROM's boot strap: resetting with the glass powered lands the
+// chip in the download loader, where it sits until the power is pulled. Off
+// first, the line floats, the strap reads high, and the app boots as it does
+// from a cold start.
+void prepareReboot();
 bool lock(uint32_t timeoutMs = UINT32_MAX);
 void unlock();
 // Longest single LVGL pass (timers, layout, rendering and flushing) since the

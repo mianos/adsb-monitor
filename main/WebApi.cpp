@@ -67,6 +67,7 @@ void putLe(uint8_t* at, uint32_t v, int bytes) {
 
 void restartSoon() {
   vTaskDelay(pdMS_TO_TICKS(500));  // let the response flush
+  display::prepareReboot();
   esp_restart();
 }
 

@@ -132,6 +132,10 @@ void startMdns() {
 
 }  // namespace
 
+// Called by the Wi-Fi manager before any restart it performs, and by app_main's
+// own restarts: see display::prepareReboot for why it matters on this board.
+extern "C" void adsb_prepare_reboot(void) { display::prepareReboot(); }
+
 extern "C" void app_main(void) {
   LogBuffer::install();
   jsonToPsram();
@@ -261,6 +265,7 @@ extern "C" void app_main(void) {
         lastOnline = tick;
       } else {
         ESP_LOGE(TAG, "offline for 3 min, restarting");
+        display::prepareReboot();
         esp_restart();
       }
     }
@@ -271,6 +276,7 @@ extern "C" void app_main(void) {
       otaPending = false;
     } else if (otaPending && tick > kOtaVerifyTimeout) {
       ESP_LOGE(TAG, "no IP within 120 s of OTA boot, rolling back");
+      display::prepareReboot();
       esp_ota_mark_app_invalid_rollback_and_reboot();
     }
 

@@ -61,6 +61,33 @@ const esp_partition_t* partition() {
                                   static_cast<esp_partition_subtype_t>(0x40), kPartition);
 }
 
+// The body comes back through the event handler, the same way Feed.cpp takes the
+// aircraft JSON, so a slow network is the client's problem rather than ours.
+struct Sink {
+  uint8_t* buf;
+  size_t len;
+  bool whole;  // set when the client has delivered the whole body
+};
+
+esp_err_t onData(esp_http_client_event_t* e) {
+  auto* sink = static_cast<Sink*>(e->user_data);
+  switch (e->event_id) {
+    case HTTP_EVENT_ON_DATA:
+      if (e->data_len <= 0) break;
+      if (sink->len + static_cast<size_t>(e->data_len) <= kBlobMax) {
+        memcpy(sink->buf + sink->len, e->data, static_cast<size_t>(e->data_len));
+        sink->len += static_cast<size_t>(e->data_len);
+      }
+      break;
+    case HTTP_EVENT_ON_FINISH:
+      sink->whole = true;
+      break;
+    default:
+      break;
+  }
+  return ESP_OK;
+}
+
 uint8_t* psram(size_t n) {
   return static_cast<uint8_t*>(heap_caps_malloc(n, MALLOC_CAP_SPIRAM));
 }
@@ -309,6 +336,10 @@ bool fetch(double lat, double lon, size_t* bytes) {
   static uint8_t* buf = nullptr;
   if (buf == nullptr) buf = psram(kBlobMax);
   if (buf == nullptr) return false;
+  static Sink sink;
+  sink.buf = buf;
+  sink.len = 0;
+  sink.whole = false;
 
   esp_http_client_config_t cfg = {};
   cfg.url = url;
@@ -316,51 +347,36 @@ bool fetch(double lat, double lon, size_t* bytes) {
   cfg.crt_bundle_attach = esp_crt_bundle_attach;
   cfg.buffer_size = 2048;
   cfg.buffer_size_tx = 512;
+  cfg.event_handler = onData;
+  cfg.user_data = &sink;
   esp_http_client_handle_t client = esp_http_client_init(&cfg);
   if (client == nullptr) return false;
   esp_http_client_set_header(client, "User-Agent", "adsb-monitor/1 (esp32)");
 
+  // One perform() rather than a read loop: it is what the feed uses for 20 KB
+  // every five seconds, and a hand-rolled loop here kept stopping at whatever
+  // had arrived when a read happened to return zero.
   bool ok = false;
-  size_t got = 0;
-  if (esp_http_client_open(client, 0) == ESP_OK) {
-    // The length up front, because a read may return 0 with more to come: treating
-    // that as end-of-body is what silently truncated a 19 KB map to 8 KB.
-    const int announced = esp_http_client_fetch_headers(client);
-    const int status = esp_http_client_get_status_code(client);
-    if (status == 200) {
-      const size_t want = announced > 0 ? static_cast<size_t>(announced) : kBlobMax;
-      int stalls = 0;
-      while (got < want && got < kBlobMax && stalls < 25) {
-        const size_t room = std::min(kBlobMax - got, want - got);
-        const int n = esp_http_client_read(client, reinterpret_cast<char*>(buf) + got,
-                                           static_cast<int>(room));
-        if (n > 0) {
-          got += static_cast<size_t>(n);
-          stalls = 0;
-          continue;
-        }
-        if (esp_http_client_is_complete_data_received(client)) break;
-        vTaskDelay(pdMS_TO_TICKS(20));
-        ++stalls;
-      }
-      const bool whole = announced > 0 ? got == static_cast<size_t>(announced)
-                                       : esp_http_client_is_complete_data_received(client);
-      if (!whole) ESP_LOGW(TAG, "short read: %u of %d bytes", static_cast<unsigned>(got), announced);
-      ok = whole && got >= kHeaderBytes && adopt(buf, got);
-      if (!ok) {
-        ESP_LOGW(TAG, "map rejected (%u bytes)", static_cast<unsigned>(got));
-      } else if (!persist(buf, got)) {
+  const esp_err_t err = esp_http_client_perform(client);
+  const int status = esp_http_client_get_status_code(client);
+  if (err == ESP_OK && status == 200) {
+    if (!sink.whole) {
+      ESP_LOGW(TAG, "short read: %u of %d bytes", static_cast<unsigned>(sink.len),
+               esp_http_client_get_content_length(client));
+    } else if (sink.len >= kHeaderBytes && adopt(sink.buf, sink.len)) {
+      ok = true;
+      if (!persist(sink.buf, sink.len)) {
         // Still drawable, just not kept: the next boot fetches it again.
         ESP_LOGW(TAG, "map adopted but not stored in flash");
       }
-    } else {
-      ESP_LOGW(TAG, "map service said %d", status);
     }
+  } else if (err != ESP_OK) {
+    ESP_LOGW(TAG, "map service unreachable (%s)", esp_err_to_name(err));
   } else {
-    ESP_LOGW(TAG, "map service unreachable");
+    ESP_LOGW(TAG, "map service said %d", status);
   }
-  esp_http_client_close(client);
   esp_http_client_cleanup(client);
+  const size_t got = sink.len;
   if (ok && bytes != nullptr) *bytes = got;
   return ok;
 }

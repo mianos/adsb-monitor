@@ -1330,7 +1330,8 @@ void rowText(lv_layer_t* layer, const char* text, const lv_font_t* font, lv_colo
   d.opa = kListOpa;
   d.align = align;
   d.flag = LV_TEXT_FLAG_EXPAND;
-  std::string cut;
+  // Static for the same reason as the header: the task keeps the pointer.
+  static std::string cut;
   lv_point_t size;
   lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
   if (size.x > w) {
@@ -1397,12 +1398,22 @@ void drawRow(lv_event_t* e) {
 
 // The header's whole job is to say which unit the numbers under it are in, and
 // that is a setting, so the text is built here rather than baked into the table.
-const char* headerText(const layout::Column& c, char* buf, size_t len) {
-  switch (c.field) {
-    case layout::Field::Altitude: snprintf(buf, len, "%s %s", c.header, s.metric ? "m" : "ft"); return buf;
-    case layout::Field::Speed: snprintf(buf, len, "%s %s", c.header, s.metric ? "km/h" : "kt"); return buf;
-    case layout::Field::Distance: snprintf(buf, len, "%s %s", c.header, s.metric ? "km" : "nm"); return buf;
-    default: return c.header;
+// It is kept in statics because LVGL holds the draw task's text pointer until
+// the layer is flushed: a stack buffer would be read back after it was gone, and
+// the header would paint whatever had been written over it.
+char s_headerText[layout::kColumnCount][16];
+
+void refreshHeader() {
+  for (int i = 0; i < layout::kColumnCount; ++i) {
+    const layout::Column& c = layout::kColumns[i];
+    char* out = s_headerText[i];
+    const size_t len = sizeof s_headerText[i];
+    switch (c.field) {
+      case layout::Field::Altitude: snprintf(out, len, "%s %s", c.header, s.metric ? "m" : "ft"); break;
+      case layout::Field::Speed: snprintf(out, len, "%s %s", c.header, s.metric ? "km/h" : "kt"); break;
+      case layout::Field::Distance: snprintf(out, len, "%s %s", c.header, s.metric ? "km" : "nm"); break;
+      default: snprintf(out, len, "%s", c.header); break;
+    }
   }
 }
 
@@ -1413,8 +1424,7 @@ void drawHeader(lv_event_t* e) {
   const int x = box.x1 + 3, w = kInnerW - 6;
   for (int i = 0; i < layout::kColumnCount; ++i) {
     const layout::Column& c = layout::kColumns[i];
-    char buf[16];
-    rowText(layer, headerText(c, buf, sizeof buf), &lv_font_montserrat_12, kDim, x + layout::columnX(i, w), box.y1,
+    rowText(layer, s_headerText[i], &lv_font_montserrat_12, kDim, x + layout::columnX(i, w), box.y1,
             layout::columnW(i, w), layout::kHeaderH, c.right ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT);
   }
 }
@@ -1451,6 +1461,7 @@ void createHeader() {
   lv_obj_remove_flag(s_header, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(s_header, drawHeader, LV_EVENT_DRAW_MAIN, nullptr);
   lv_obj_move_to_index(s_header, 0);
+  refreshHeader();
 }
 
 void updateRange() {
@@ -1468,6 +1479,9 @@ void applyUnits(bool metric) {
   lv_obj_set_state(s_metricBtn, LV_STATE_CHECKED, metric);
   updateRange();
   rebuildList();
+  // The head of each column names its unit, so it is rebuilt with them.
+  refreshHeader();
+  if (s_header != nullptr) lv_obj_invalidate(s_header);
   if (!s.selected.empty()) refreshDetail();
   if (renderBackground()) lv_obj_invalidate(s_scope);  // the ring labels
 }
@@ -2038,7 +2052,7 @@ void onSweepChosen(void (*cb)(bool on)) { s_sweepChosen = cb; }
 
 void setUnits(bool metric) {
   std::lock_guard<std::mutex> g(s_inMutex);
-  s_inMetric = metric;
+  s_inMetric = metric;  // the tick rebuilds the header, which names the units
 }
 
 void onUnitsChosen(void (*cb)(bool metric)) { s_unitsChosen = cb; }

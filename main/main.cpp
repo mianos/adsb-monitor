@@ -57,6 +57,26 @@ constexpr TickType_t kOfflineRestart = pdMS_TO_TICKS(3 * 60 * 1000);
 
 std::atomic<ui::Net> s_net{ui::Net::Connecting};
 
+// The HTTP server is started from its own task: httpd_start plus the routing
+// table needs more stack than the main loop has to spare, and overflowing it
+// there showed up as a board that joined Wi-Fi and then died.
+WebApi* s_web = nullptr;
+std::atomic<bool> s_webUp{false};
+std::atomic<bool> s_webStarting{false};
+std::atomic<TickType_t> s_webRetryAt{0};
+
+void webStartTask(void*) {
+  ESP_LOGI("adsb", "web: starting server task");
+  if (s_web != nullptr && s_web->start() == ESP_OK) {
+    s_webUp = true;
+  } else {
+    ESP_LOGE("adsb", "web server failed to start, OTA unavailable");
+    s_webRetryAt = xTaskGetTickCount() + pdMS_TO_TICKS(5000);
+  }
+  s_webStarting = false;
+  vTaskDelete(nullptr);
+}
+
 void applyTz(const std::string& tz) {
   setenv("TZ", tz.c_str(), 1);
   tzset();
@@ -205,7 +225,7 @@ extern "C" void app_main(void) {
   // as well, and the first server to bind keeps it: a device that has lost its
   // network has to let go of the port before the portal opens, or 192.168.4.1
   // answers with this page and the portal's own form never appears.
-  bool webUp = false;
+  s_web = &web;
   startMdns();
 
   wifi_config_t sta = {};
@@ -226,15 +246,35 @@ extern "C" void app_main(void) {
 
   while (true) {
     const TickType_t tick = xTaskGetTickCount();
+    // Ask the interface rather than trusting the event: the IP event handler was
+    // seen to never run on this board, which left the UI saying "can't join" and
+    // the HTTP server never started, while the console showed the address being
+    // assigned. A poll cannot miss it.
+    static bool s_hadIp = false;
+    esp_netif_t* staNetif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t ipInfo = {};
+    const bool haveIp = staNetif != nullptr &&
+        esp_netif_get_ip_info(staNetif, &ipInfo) == ESP_OK && ipInfo.ip.addr != 0;
+    if (haveIp != s_hadIp) {
+      s_hadIp = haveIp;
+      s_net = haveIp ? ui::Net::Online : ui::Net::Connecting;
+    }
+
     const ui::Net net = s_net;
+    static ui::Net lastNet = ui::Net::Connecting;
+    if (net != lastNet) {
+      ESP_LOGI(TAG, "net -> %d", static_cast<int>(net));
+      lastNet = net;
+    }
     feed::pause(net != ui::Net::Online);
 
-    if (net == ui::Net::Online && !webUp) {
-      webUp = web.start() == ESP_OK;
-      if (!webUp) ESP_LOGE(TAG, "web server failed to start, OTA unavailable");
-    } else if (net != ui::Net::Online && webUp) {
+    if (net == ui::Net::Online && !s_webUp && !s_webStarting &&
+        tick >= s_webRetryAt.load()) {
+      s_webStarting = true;
+      xTaskCreate(webStartTask, "web_start", 8192, nullptr, 5, nullptr);
+    } else if (net != ui::Net::Online && s_webUp) {
       if (web.stop() == ESP_OK) {
-        webUp = false;
+        s_webUp = false;
       } else {
         ESP_LOGW(TAG, "web server did not stop; the portal may not get port 80");
       }

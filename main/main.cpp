@@ -174,6 +174,7 @@ extern "C" void app_main(void) {
   ui::setCoast(settings.coast != 0);
   ui::setSweep(settings.sweep != 0);
   ui::setUnits(settings.units == 1);
+  ui::setBrightness(settings.brightness);
 
   settings.onChange("tz", [] { applyTz(settings.tz); });
   settings.onChange("ground", [] { ui::setGround(ui::Ground(settings.ground)); });
@@ -194,6 +195,7 @@ extern "C" void app_main(void) {
   ui::onCoastChosen([](bool on) { saveInt("coast", on ? 1 : 0); });
   ui::onSweepChosen([](bool on) { saveInt("sweep", on ? 1 : 0); });
   ui::onUnitsChosen([](bool metric) { saveInt("units", metric ? 1 : 0); });
+  ui::onBrightnessChosen([](int percent) { saveInt("brightness", percent); });
   settings.onChange("brightness", [] { display::setBrightness(settings.brightness); });
   auto refeed = [] {
     const feed::Config c = settings.feedConfig();

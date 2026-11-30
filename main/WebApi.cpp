@@ -224,6 +224,9 @@ esp_err_t WebApi::log_get_handler(httpd_req_t* req) {
 
 esp_err_t WebApi::page_get_handler(httpd_req_t* req) {
   httpd_resp_set_type(req, "text/html");
+  // A browser that keeps the page from an earlier firmware keeps its form too,
+  // which is how a setting added since can look missing.
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store, must-revalidate");
   return httpd_resp_send(req, kSettingsPage, HTTPD_RESP_USE_STRLEN);
 }
 

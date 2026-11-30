@@ -14,10 +14,11 @@ fieldset{border:1px solid #ddd;border-radius:6px;margin:0 0 1rem;padding:.6rem 1
 legend{font-weight:600;padding:0 .3rem}
 label{display:block;margin-top:.7rem;font-size:.9rem}
 input,select,textarea{width:100%;box-sizing:border-box;padding:.45rem;margin-top:.2rem;font-size:1rem;border:1px solid #ccc;border-radius:4px}
-input[type=range]{padding:0;border:0;background:transparent;-webkit-appearance:none;appearance:none;height:1.6rem}
-input[type=range]::-webkit-slider-runnable-track{height:.4rem;background:#d6dde3;border-radius:.2rem}
-input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:1.4rem;height:1.4rem;margin-top:-.5rem;border-radius:50%;background:#2563eb;border:0}
-#bl{font-weight:600}
+input[type=range]{padding:0;border:0;background:#d6dde3 none;border-radius:.3rem;-webkit-appearance:none;appearance:none;height:.5rem;margin:.9rem 0 .4rem}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:1.5rem;height:1.5rem;border-radius:50%;background:#2563eb;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.35)}
+input[type=range]::-moz-range-track{height:.5rem;background:#d6dde3;border-radius:.3rem}
+input[type=range]::-moz-range-thumb{width:1.3rem;height:1.3rem;border-radius:50%;background:#2563eb;border:2px solid #fff}
+#bl{font-weight:600;color:#2563eb}
 small{color:#777}
 button{padding:.6rem 1.4rem;font-size:1rem;border:0;border-radius:4px;background:#2563eb;color:#fff;cursor:pointer}
 #status{margin-left:.8rem}

@@ -26,6 +26,10 @@ void onRangeChosen(void (*cb)(int nm));
 // The decorative rotating sweep line; the "sweep" setting.
 void setSweep(bool on);
 void onSweepChosen(void (*cb)(bool on));
+// The panel backlight, 1-100; the "brightness" setting. Set from the device's
+// own settings view, which is the only way to change it without the web page.
+void setBrightness(int percent);
+void onBrightnessChosen(void (*cb)(int percent));
 // Metric (m, km, km/h) or aviation units (ft, nm, kt); the "units" setting.
 void setUnits(bool metric);
 void onUnitsChosen(void (*cb)(bool metric));

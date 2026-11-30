@@ -201,6 +201,9 @@ lv_obj_t* s_groundOpts[3];
 lv_obj_t* s_sweepBtn;
 lv_obj_t* s_metricBtn;
 lv_obj_t* s_coastBtn;
+lv_obj_t* s_brightLabel;
+int s_brightness = 80;
+void (*s_brightChosen)(int) = nullptr;
 lv_obj_t* s_list;
 Row s_rows[kMaxRows];
 lv_obj_t* s_detail;
@@ -1146,6 +1149,18 @@ void onCoastClicked(lv_event_t*) {
   if (s_coastChosen) s_coastChosen(on);
 }
 
+void applyBrightness(int percent) {
+  if (percent < 5) percent = 5;
+  if (percent > 100) percent = 100;
+  if (percent == s_brightness) return;
+  s_brightness = percent;
+  if (s_brightLabel != nullptr) lv_label_set_text_fmt(s_brightLabel, "%d%%", percent);
+  if (s_brightChosen) s_brightChosen(percent);
+}
+
+void onBrightMinus(lv_event_t*) { applyBrightness(s_brightness - 5); }
+void onBrightPlus(lv_event_t*) { applyBrightness(s_brightness + 5); }
+
 void onSweepClicked(lv_event_t*) {
   const bool on = !s_sweepOn;
   setSweep(on);
@@ -1799,6 +1814,26 @@ void init(double homeLat, double homeLon, int radiusNm) {
   lv_obj_align(s_coastBtn, LV_ALIGN_TOP_LEFT, 2 * (kThirdW + kGap), kTogglesY);
   lv_obj_set_style_bg_color(s_coastBtn, kRing, LV_STATE_CHECKED);
   lv_obj_set_state(s_coastBtn, LV_STATE_CHECKED, s.coast);
+#if CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
+  // The 4" panel has no room left below the toggles; its brightness is set from
+  // the web page.
+  const int kBriteY = kTogglesY + kButtonH + 10;
+  lv_obj_t* brightTitle = lv_label_create(s_config);
+  lv_obj_set_style_text_font(brightTitle, &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_color(brightTitle, kDim, 0);
+  lv_label_set_text(brightTitle, "Brightness");
+  lv_obj_align(brightTitle, LV_ALIGN_TOP_LEFT, 0, kBriteY);
+  s_brightLabel = lv_label_create(s_config);
+  lv_obj_set_style_text_font(s_brightLabel, &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_color(s_brightLabel, kRingText, 0);
+  lv_label_set_text_fmt(s_brightLabel, "%d%%", s_brightness);
+  lv_obj_align(s_brightLabel, LV_ALIGN_TOP_RIGHT, 0, kBriteY);
+  const int kHalf = (kInnerW - 8 - kGap) / 2;
+  lv_obj_t* minus = button(s_config, "-", &lv_font_montserrat_16, 0, kHalf, onBrightMinus, 0, 26);
+  lv_obj_align(minus, LV_ALIGN_TOP_LEFT, 0, kBriteY + 18);
+  lv_obj_t* plus = button(s_config, "+", &lv_font_montserrat_16, 0, kHalf, onBrightPlus, 0, 26);
+  lv_obj_align(plus, LV_ALIGN_TOP_LEFT, kHalf + kGap, kBriteY + 18);
+#endif
   lv_obj_t* done = button(s_config, "Done", &lv_font_montserrat_14, 0, kInnerW - 8, onConfigClicked, 0);
   lv_obj_align(done, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
@@ -1869,6 +1904,16 @@ void setGround(Ground mode) {
 }
 
 void onGroundChosen(void (*cb)(Ground mode)) { s_groundChosen = cb; }
+
+void setBrightness(int percent) {
+  applyBrightness(percent);
+  if (percent < 5) percent = 5;
+  if (percent > 100) percent = 100;
+  s_brightness = percent;
+  if (s_brightLabel != nullptr) lv_label_set_text_fmt(s_brightLabel, "%d%%", percent);
+}
+
+void onBrightnessChosen(void (*cb)(int percent)) { s_brightChosen = cb; }
 
 void setCoast(bool on) {
   std::lock_guard<std::mutex> g(s_inMutex);

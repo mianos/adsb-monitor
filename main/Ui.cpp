@@ -1272,49 +1272,6 @@ void onDetailClicked(lv_event_t*) {
   updateScope();
 }
 
-void rebuildList() {
-  s.rowHex.clear();
-  // What the radar shows: airborne first (nearest first, as the snapshot is
-  // sorted), then parked.
-  const float limit = radarLimitNm();
-  std::vector<const Aircraft*> rows;
-  for (const Aircraft& a : s.snap->aircraft) {
-    if (!a.onGround && a.distNm <= limit) rows.push_back(&a);
-  }
-  if (s.ground != Ground::Hide) {
-    for (const Aircraft& a : s.snap->aircraft) {
-      if (a.onGround && a.distNm <= limit) rows.push_back(&a);
-    }
-  }
-  for (int i = 0; i < kMaxRows; ++i) {
-    Row& r = s_rows[i];
-    if (i >= static_cast<int>(rows.size())) {
-      if (!lv_obj_has_flag(r.obj, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(r.obj, LV_OBJ_FLAG_HIDDEN);
-      continue;
-    }
-    const Aircraft& a = *rows[i];
-    std::string alt = altText(a) + climbSymbol(a);
-    // Unknown speed and track are blank rather than zero, so a column of
-    // numbers never lies about an aircraft that is not reporting.
-    std::string gs = speedText(a.gsKt);
-    std::string trk = a.hasTrack ? trackText(a.track) : std::string();
-    std::string dist = distanceText(a.distNm);
-    if (r.name != a.label() || !lv_color_eq(r.color, altColor(a)) || r.alt != alt || r.dist != dist ||
-        r.type != a.type || r.gs != gs || r.trk != trk) {
-      r.name = a.label();
-      r.color = altColor(a);
-      r.alt = std::move(alt);
-      r.type = a.type;
-      r.gs = std::move(gs);
-      r.trk = std::move(trk);
-      r.dist = std::move(dist);
-      lv_obj_invalidate(r.obj);
-    }
-    if (lv_obj_has_flag(r.obj, LV_OBJ_FLAG_HIDDEN)) lv_obj_remove_flag(r.obj, LV_OBJ_FLAG_HIDDEN);
-    s.rowHex.push_back(a.hex);
-  }
-}
-
 // Numbers for the table. to_chars writes into an array it cannot overrun and
 // says where it stopped, so there is no buffer size to get wrong and no
 // truncation to miss; a value that is not finite comes back empty, which the
@@ -1357,6 +1314,49 @@ std::string trackText(float track) {
 std::string distanceText(float nm) {
   const float d = distOut(nm);
   return fixed(d, d < 10 ? 1 : 0);
+}
+
+void rebuildList() {
+  s.rowHex.clear();
+  // What the radar shows: airborne first (nearest first, as the snapshot is
+  // sorted), then parked.
+  const float limit = radarLimitNm();
+  std::vector<const Aircraft*> rows;
+  for (const Aircraft& a : s.snap->aircraft) {
+    if (!a.onGround && a.distNm <= limit) rows.push_back(&a);
+  }
+  if (s.ground != Ground::Hide) {
+    for (const Aircraft& a : s.snap->aircraft) {
+      if (a.onGround && a.distNm <= limit) rows.push_back(&a);
+    }
+  }
+  for (int i = 0; i < kMaxRows; ++i) {
+    Row& r = s_rows[i];
+    if (i >= static_cast<int>(rows.size())) {
+      if (!lv_obj_has_flag(r.obj, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(r.obj, LV_OBJ_FLAG_HIDDEN);
+      continue;
+    }
+    const Aircraft& a = *rows[i];
+    std::string alt = altText(a) + climbSymbol(a);
+    // Unknown speed and track are blank rather than zero, so a column of
+    // numbers never lies about an aircraft that is not reporting.
+    std::string gs = speedText(a.gsKt);
+    std::string trk = a.hasTrack ? trackText(a.track) : std::string();
+    std::string dist = distanceText(a.distNm);
+    if (r.name != a.label() || !lv_color_eq(r.color, altColor(a)) || r.alt != alt || r.dist != dist ||
+        r.type != a.type || r.gs != gs || r.trk != trk) {
+      r.name = a.label();
+      r.color = altColor(a);
+      r.alt = std::move(alt);
+      r.type = a.type;
+      r.gs = std::move(gs);
+      r.trk = std::move(trk);
+      r.dist = std::move(dist);
+      lv_obj_invalidate(r.obj);
+    }
+    if (lv_obj_has_flag(r.obj, LV_OBJ_FLAG_HIDDEN)) lv_obj_remove_flag(r.obj, LV_OBJ_FLAG_HIDDEN);
+    s.rowHex.push_back(a.hex);
+  }
 }
 
 // Where one cell of the table sits, in screen pixels.
@@ -1433,7 +1433,7 @@ lv_color_t fieldColor(const Row& r, layout::Field f) {
 // microseconds per repaint, so a label per field made the list the slowest
 // thing on the screen.
 void drawRow(lv_event_t* e) {
-  const Row& r = s_rows[reinterpret_cast<uintptr_t>(lv_event_get_user_data(e))];
+  Row& r = s_rows[reinterpret_cast<uintptr_t>(lv_event_get_user_data(e))];  // cut is scratch
   lv_layer_t* layer = lv_event_get_layer(e);
   lv_area_t box;
   lv_obj_get_coords(r.obj, &box);

@@ -738,7 +738,14 @@ void plotLine(int x0, int y0, int x1, int y1, uint16_t colour) {
 // drawn. kMaxSegments is a little over the worst range's segment count, and the
 // room cap is how far inland the furthest line ever needs to reach.
 constexpr int kMaxSegments = 1024;  // the harbour put 10 nm at 775 segments
+// Free land needed by the furthest parallel, in pixels from the shore, and the
+// few pixels nearest the shore that the walk ignores because the simplified
+// coastline wanders within them.
 constexpr int kShadeRoom = coast::kLineSpacing * (coast::kLineCount - 1) + 1;
+// One harbour ring's points, gathered for the water fill.
+constexpr int kMaxRing = 4096;
+int16_t s_ringX[kMaxRing];
+int16_t s_ringY[kMaxRing];
 uint8_t s_room[kMaxSegments];
 uint8_t s_roomSmooth[kMaxSegments];
 
@@ -769,11 +776,6 @@ uint8_t s_roomSmooth[kMaxSegments];
 void drawCoast(int scale) {
   const uint16_t colour = lv_color_to_u16(kCoast);
   static_assert(coast::kLineCount == 3, "kCoastHash needs one shade per parallel");
-  static bool logged = false;
-  if (!logged) {
-    logged = true;
-    ESP_LOGI("adsb", "coast style: spacing %d, %d parallels", coast::kLineSpacing, coast::kLineCount);
-  }
   uint16_t shades[coast::kLineCount];  // inland ramp, one shade per parallel, lightest first
   for (int i = 0; i < coast::kLineCount; ++i) shades[i] = lv_color_to_u16(kCoastHash[i]);
   const auto inked = [&](uint16_t c) {
@@ -783,10 +785,66 @@ void drawCoast(int scale) {
     }
     return false;
   };
+  // Water, filled from the harbour rings of this range — the lines that carry no
+  // land side. The room test only sees water that happens to lie along a
+  // segment's normal, so at coarse scales a parallel would run up a river between
+  // its banks; the rings give the shape itself, and the fill clips the parallels
+  // exactly where the map says there is water.
+  static uint8_t* s_water = nullptr;
+  if (s_water == nullptr) {
+    s_water = static_cast<uint8_t*>(heap_caps_malloc(kScope * kScope, MALLOC_CAP_SPIRAM));
+  }
+  if (s_water != nullptr) {
+    memset(s_water, 0, kScope * kScope);
+    for (int i = coast::kScaleStart[scale]; i < coast::kScaleStart[scale + 1]; ++i) {
+      if (coast::kLineLand[i] != 0) continue;  // coast lines carry a side; harbour rings do not
+      int n = 0;
+      int x = kScope / 2 + coast::kLineX[i], y = kScope / 2 + coast::kLineY[i];
+      s_ringX[n] = static_cast<int16_t>(x);
+      s_ringY[n++] = static_cast<int16_t>(y);
+      for (int d = coast::kLineDelta[i]; d < coast::kLineDelta[i + 1] && n < kMaxRing; d += 2) {
+        x += coast::kDelta[d];
+        y += coast::kDelta[d + 1];
+        s_ringX[n] = static_cast<int16_t>(x);
+        s_ringY[n++] = static_cast<int16_t>(y);
+      }
+      if (n < 3) continue;
+      int lo = s_ringY[0], hi = s_ringY[0];
+      for (int k = 1; k < n; ++k) {
+        lo = std::min(lo, static_cast<int>(s_ringY[k]));
+        hi = std::max(hi, static_cast<int>(s_ringY[k]));
+      }
+      lo = std::max(lo, 0);
+      hi = std::min(hi, kScope - 1);
+      for (int row = lo; row <= hi; ++row) {
+        int xs[128];
+        int count = 0;
+        for (int k = 0; k < n && count < 128; ++k) {
+          const int k2 = (k + 1) % n;  // rings come closed, but a clipped one may not
+          const int y0 = s_ringY[k], y1 = s_ringY[k2];
+          if ((y0 <= row) == (y1 <= row)) continue;
+          const int x0 = s_ringX[k], x1 = s_ringX[k2];
+          xs[count++] = x0 + (row - y0) * (x1 - x0) / (y1 - y0);
+        }
+        std::sort(xs, xs + count);
+        for (int k = 0; k + 1 < count; k += 2) {
+          const int from = std::max(xs[k], 0), to = std::min(xs[k + 1], kScope - 1);
+          for (int col = from; col <= to; ++col) s_water[row * kScope + col] = 1;
+        }
+      }
+    }
+  }
+  // Water and existing ink are both occupied. The water test is what keeps a
+  // parallel out of a river at the coarse scales; the ink test only has to stop
+  // the line drawing over the shore or an earlier band.
+  const auto clearOfInk = [&](int x, int y) {
+    if (s_water != nullptr && s_water[y * kScope + x] != 0) return false;
+    return !inked(s_bgPixels[y * kScope + x]);
+  };
   const auto plotOver = [&](int x0, int y0, int x1, int y1, uint16_t c) {
     walkPixels(x0, y0, x1, y1, [&](int x, int y) {
-      uint16_t& p = s_bgPixels[y * kScope + x];
-      if (!inked(p)) p = c;
+      if (!clearOfInk(x, y)) return;
+      s_bgPixels[y * kScope + x] = c;
     });
   };
   // Landward normal of a segment, one pixel long, rounded once for the whole

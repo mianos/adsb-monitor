@@ -18,6 +18,7 @@
 #include "Display.h"
 #include "Feed.h"
 #include "Geo.h"
+#include "Layout.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -41,7 +42,11 @@ constexpr int kInset = 4;
 constexpr int kInnerW = kPanelW - 2 * kInset;
 constexpr int kControlsH = 104;
 constexpr int kListH = board::kHeight - 2 * kInset - kControlsH;
-constexpr int kRowH = 24;
+// On a panel with a header the list starts below it and gives up its height; on
+// one without, kHeaderH is 0 and both are the list it always was.
+constexpr int kListY = kInset + layout::kHeaderH;
+constexpr int kListBodyH = kListH - layout::kHeaderH;
+constexpr int kRowH = layout::kRowH;
 constexpr int kMaxRows = 30;
 constexpr size_t kTrailLen = 40;
 constexpr int kPickRadiusPx = 22;
@@ -179,10 +184,11 @@ bool s_sweepOn = false;
 float s_sweepAngle = 0;  // of the beam, radians clockwise from north; what drawScope draws
 
 // List rows are created once and refilled, so a poll arriving mid-scroll
-// doesn't delete the row under the finger.
+// doesn't delete the row under the finger. Every field the table can show is
+// formatted here, once per poll, and drawn as text.
 struct Row {
   lv_obj_t* obj;
-  std::string name, alt, dist;
+  std::string name, type, alt, gs, trk, dist;
   lv_color_t color;
 };
 
@@ -206,6 +212,7 @@ lv_obj_t* s_brightLabel;
 int s_brightness = 80;
 void (*s_brightChosen)(int) = nullptr;
 lv_obj_t* s_list;
+lv_obj_t* s_header;
 Row s_rows[kMaxRows];
 lv_obj_t* s_detail;
 lv_obj_t* s_detailTitle;
@@ -1190,6 +1197,8 @@ void showView() {
   setHidden(s_config, !s.configOpen);
   setHidden(s_detail, !detail);
   setHidden(s_list, s.configOpen || detail);
+  // The header belongs to the list, so it goes with it.
+  if (s_header != nullptr) setHidden(s_header, s.configOpen || detail);
   lv_obj_set_state(s_configBtn, LV_STATE_CHECKED, s.configOpen);
 }
 
@@ -1278,12 +1287,29 @@ void rebuildList() {
     }
     const Aircraft& a = *rows[i];
     std::string alt = altText(a) + climbSymbol(a);
-    char dist[12];
-    rangeText(dist, sizeof dist, a.distNm, "");
-    if (r.name != a.label() || !lv_color_eq(r.color, altColor(a)) || r.alt != alt || r.dist != dist) {
+    char buf[12];
+    // Unknown speed and track are blank rather than zero, so a column of
+    // numbers never lies about an aircraft that is not reporting.
+    std::string gs;
+    if (a.gsKt >= 0) {
+      snprintf(buf, sizeof buf, "%.0f", s.metric ? a.gsKt * 1.852f : a.gsKt);
+      gs = buf;
+    }
+    std::string trk;
+    if (a.hasTrack) {
+      snprintf(buf, sizeof buf, "%03.0f", a.track);
+      trk = buf;
+    }
+    rangeText(buf, sizeof buf, a.distNm, "");
+    const std::string dist = buf;
+    if (r.name != a.label() || !lv_color_eq(r.color, altColor(a)) || r.alt != alt || r.dist != dist ||
+        r.type != a.type || r.gs != gs || r.trk != trk) {
       r.name = a.label();
       r.color = altColor(a);
       r.alt = std::move(alt);
+      r.type = a.type;
+      r.gs = std::move(gs);
+      r.trk = std::move(trk);
       r.dist = dist;
       lv_obj_invalidate(r.obj);
     }
@@ -1295,7 +1321,7 @@ void rebuildList() {
 // One field of a row, vertically centred. The name is cut to its column rather
 // than wrapped, as a second line would show under the row.
 void rowText(lv_layer_t* layer, const char* text, const lv_font_t* font, lv_color_t color, int x, int y, int w,
-             lv_text_align_t align) {
+             int h, lv_text_align_t align) {
   lv_draw_label_dsc_t d;
   lv_draw_label_dsc_init(&d);
   d.text = text;
@@ -1317,13 +1343,42 @@ void rowText(lv_layer_t* layer, const char* text, const lv_font_t* font, lv_colo
   }
   // With EXPAND the text is laid out at its own width, so align by hand.
   const int tx = align == LV_TEXT_ALIGN_RIGHT ? x + w - size.x : x;
-  const int ty = y + (kRowH - lv_font_get_line_height(font)) / 2;
+  const int ty = y + (h - lv_font_get_line_height(font)) / 2;
   lv_area_t area = {tx, ty, tx + size.x, ty + lv_font_get_line_height(font)};
   lv_draw_label(layer, &d, &area);
 }
 
-// A row draws its own three fields: each LVGL widget costs a fixed few hundred
-// microseconds per repaint, so three labels per row made the list the slowest
+// Which of the row's strings a column shows. Both the row and the header go
+// through the table, so neither names a field and neither has to change when a
+// column is added or removed.
+const std::string& rowField(const Row& r, layout::Field f) {
+  switch (f) {
+    case layout::Field::Callsign: return r.name;
+    case layout::Field::Type: return r.type;
+    case layout::Field::Altitude: return r.alt;
+    case layout::Field::Speed: return r.gs;
+    case layout::Field::Track: return r.trk;
+    case layout::Field::Distance: return r.dist;
+  }
+  return r.name;
+}
+
+const lv_font_t* fieldFont(layout::Field f) {
+  return f == layout::Field::Callsign ? &lv_font_montserrat_14 : &lv_font_montserrat_12;
+}
+
+// The callsign is the one that has to be found at a glance and the altitude is
+// the one that says whether an aircraft is worth a tap; the rest are dim.
+lv_color_t fieldColor(const Row& r, layout::Field f) {
+  switch (f) {
+    case layout::Field::Callsign: return r.color;
+    case layout::Field::Altitude: return kText;
+    default: return kDim;
+  }
+}
+
+// A row draws its own fields: each LVGL widget costs a fixed few hundred
+// microseconds per repaint, so a label per field made the list the slowest
 // thing on the screen.
 void drawRow(lv_event_t* e) {
   const Row& r = s_rows[reinterpret_cast<uintptr_t>(lv_event_get_user_data(e))];
@@ -1331,13 +1386,40 @@ void drawRow(lv_event_t* e) {
   lv_area_t box;
   lv_obj_get_coords(r.obj, &box);
   const int x = box.x1 + 3, w = kInnerW - 6;
-  rowText(layer, r.name.c_str(), &lv_font_montserrat_14, r.color, x, box.y1, 74, LV_TEXT_ALIGN_LEFT);
-  rowText(layer, r.alt.c_str(), &lv_font_montserrat_12, kText, x + 74, box.y1, 52, LV_TEXT_ALIGN_RIGHT);
-  rowText(layer, r.dist.c_str(), &lv_font_montserrat_12, kDim, x + 126, box.y1, w - 126, LV_TEXT_ALIGN_RIGHT);
+  for (int i = 0; i < layout::kColumnCount; ++i) {
+    const layout::Column& c = layout::kColumns[i];
+    const std::string& text = rowField(r, c.field);
+    if (text.empty()) continue;
+    rowText(layer, text.c_str(), fieldFont(c.field), fieldColor(r, c.field), x + layout::columnX(i, w), box.y1,
+            layout::columnW(i, w), kRowH, c.right ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT);
+  }
 }
 
-// One line per aircraft: callsign, altitude, distance in nm. Type and the rest
-// are in the details.
+// The header's whole job is to say which unit the numbers under it are in, and
+// that is a setting, so the text is built here rather than baked into the table.
+const char* headerText(const layout::Column& c, char* buf, size_t len) {
+  switch (c.field) {
+    case layout::Field::Altitude: snprintf(buf, len, "%s %s", c.header, s.metric ? "m" : "ft"); return buf;
+    case layout::Field::Speed: snprintf(buf, len, "%s %s", c.header, s.metric ? "km/h" : "kt"); return buf;
+    case layout::Field::Distance: snprintf(buf, len, "%s %s", c.header, s.metric ? "km" : "nm"); return buf;
+    default: return c.header;
+  }
+}
+
+void drawHeader(lv_event_t* e) {
+  lv_layer_t* layer = lv_event_get_layer(e);
+  lv_area_t box;
+  lv_obj_get_coords(s_header, &box);
+  const int x = box.x1 + 3, w = kInnerW - 6;
+  for (int i = 0; i < layout::kColumnCount; ++i) {
+    const layout::Column& c = layout::kColumns[i];
+    char buf[16];
+    rowText(layer, headerText(c, buf, sizeof buf), &lv_font_montserrat_12, kDim, x + layout::columnX(i, w), box.y1,
+            layout::columnW(i, w), layout::kHeaderH, c.right ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT);
+  }
+}
+
+// One line per aircraft, with the fields the table's columns ask for.
 void createRows() {
   for (int i = 0; i < kMaxRows; ++i) {
     lv_obj_t* row = lv_obj_create(s_list);
@@ -1355,6 +1437,20 @@ void createRows() {
     lv_obj_add_event_cb(row, drawRow, LV_EVENT_DRAW_MAIN, index);
     s_rows[i].obj = row;
   }
+}
+
+// The header scrolls with nothing: it is a sibling above the list, drawn from
+// the same table, so a column and its heading cannot drift apart.
+void createHeader() {
+  if (!layout::kHeader) return;
+  s_header = lv_obj_create(lv_obj_get_parent(s_list));
+  lv_obj_remove_style_all(s_header);
+  lv_obj_set_pos(s_header, kInset, kInset);
+  lv_obj_set_size(s_header, kInnerW, layout::kHeaderH);
+  lv_obj_remove_flag(s_header, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_remove_flag(s_header, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(s_header, drawHeader, LV_EVENT_DRAW_MAIN, nullptr);
+  lv_obj_move_to_index(s_header, 0);
 }
 
 void updateRange() {
@@ -1750,14 +1846,15 @@ void init(double homeLat, double homeLon, int radiusNm) {
   lv_obj_remove_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
 
   s_list = plainBox(panel);
-  lv_obj_set_pos(s_list, kInset, kInset);
-  lv_obj_set_size(s_list, kInnerW, kListH);
+  lv_obj_set_pos(s_list, kInset, kListY);
+  lv_obj_set_size(s_list, kInnerW, kListBodyH);
   lv_obj_set_style_bg_color(s_list, kPanelBg, 0);
   lv_obj_set_flex_flow(s_list, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(s_list, 0, 0);
   lv_obj_set_scroll_dir(s_list, LV_DIR_VER);
   lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_ACTIVE);
   createRows();
+  createHeader();
 
   s_detail = plainBox(panel);
   lv_obj_set_pos(s_detail, kInset, kInset);

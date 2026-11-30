@@ -399,6 +399,18 @@ extern "C" void app_main(void) {
       }
     }
 
+    // The driver does not re-arm itself after the AP defers an association: it
+    // answers "Association refused temporarily, comeback 1101 TU", the station
+    // drops to init and then sits there for ever - measured as 57 s of silence
+    // with no retry and no address. Ask again, no faster than the AP's comeback
+    // time, until it takes or the offline restart gives up.
+    static TickType_t lastKick = 0;
+    if (net == ui::Net::Connecting && !WiFiManager::portalActive() &&
+        tick - lastKick > pdMS_TO_TICKS(2000)) {
+      lastKick = tick;
+      esp_wifi_connect();
+    }
+
     if (net == ui::Net::Online) {
       lastOnline = tick;
     } else if (net == ui::Net::Connecting && tick - lastOnline > kOfflineRestart) {

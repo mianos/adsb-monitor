@@ -592,8 +592,14 @@ void setBrightness(int percent) {
 
 void prepareReboot() {
 #if CONFIG_ADSB_BOARD_WAVESHARE_S3_7B
-  expanderBit(board::kExpanderLcdVdd, false);
-  vTaskDelay(pdMS_TO_TICKS(50));
+  // Backlight off and the panel held in reset, which puts its data inputs into
+  // high impedance so GPIO0 (a green data line and the boot strap) floats and the
+  // ROM reads it high. The VDD rail is left alone on purpose: cutting it while the
+  // RGB peripheral is still fetching a frame faulted the bus and the restart ended
+  // as a watchdog reset instead of a clean one.
+  expanderBit(board::kExpanderBacklight, false);
+  expanderBit(board::kExpanderPanelRst, false);
+  vTaskDelay(pdMS_TO_TICKS(80));
 #endif
 }
 

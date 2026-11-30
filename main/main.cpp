@@ -144,6 +144,37 @@ void jsonToPsram() {
   cJSON_InitHooks(&hooks);
 }
 
+// Why the last join attempt failed, in words a customer can act on. The codes
+// are the driver's (esp_wifi_types.h, wifi_err_reason_t); anything unlisted is
+// still better shown than hidden, because the number is searchable.
+std::string joinReasonText(int reason) {
+  switch (reason) {
+    case WIFI_REASON_AUTH_EXPIRE:
+    case WIFI_REASON_AUTH_FAIL:
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT: return "wrong password";
+    case WIFI_REASON_NO_AP_FOUND: return "network not found";
+    case WIFI_REASON_BEACON_TIMEOUT: return "router stopped answering";
+    case WIFI_REASON_ASSOC_FAIL: return "router refused the join";
+    case WIFI_REASON_HANDSHAKE_TIMEOUT: return "handshake timed out";
+    case WIFI_REASON_CONNECTION_FAIL: return "connection failed";
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY: return "security mode not supported";
+    case 0: return "no answer yet";
+    default: return "reason " + std::to_string(reason);
+  }
+}
+
+// A failed password does not start working on the next try, so those are called
+// out at once; every other reason is the normal scan-and-retry churn at boot and
+// only becomes a verdict after the join has had a chance.
+bool joinIsHopeless(int reason) {
+  return reason == WIFI_REASON_AUTH_EXPIRE || reason == WIFI_REASON_AUTH_FAIL ||
+         reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
+         reason == WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY;
+}
+
+std::atomic<int> s_joinReason{0};  // last disconnect reason, 0 before the first try
+std::atomic<int> s_joinFails{0};   // consecutive failures since the last address
+
 void onIpEvent(void*, esp_event_base_t base, int32_t id, void*) {
   if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) s_net = ui::Net::Online;
 }
@@ -152,6 +183,8 @@ void onWifiEvent(void*, esp_event_base_t, int32_t id, void* data) {
   if (id != WIFI_EVENT_STA_DISCONNECTED) return;
   const auto* ev = static_cast<const wifi_event_sta_disconnected_t*>(data);
   ESP_LOGW(TAG, "Wi-Fi disconnected, reason %d, rssi %d", ev->reason, ev->rssi);
+  s_joinReason = ev->reason;
+  s_joinFails.fetch_add(1);
   ui::Net online = ui::Net::Online;
   s_net.compare_exchange_strong(online, ui::Net::Connecting);
 }
@@ -313,6 +346,10 @@ extern "C" void app_main(void) {
     if (haveIp != s_hadIp) {
       s_hadIp = haveIp;
       s_net = haveIp ? ui::Net::Online : ui::Net::Connecting;
+      if (haveIp) {
+        s_joinFails = 0;
+        s_joinReason = 0;
+      }
     }
 
     const ui::Net net = s_net;
@@ -386,22 +423,33 @@ extern "C" void app_main(void) {
       wifi.clear();  // reboots
     }
 
+    const bool portal = WiFiManager::portalActive();
+    const int reason = s_joinReason.load();
+    const int fails = s_joinFails.load();
+    // "Can't join" is a verdict, so it needs evidence: a reason that will not
+    // improve, or 45 s of trying. Until then the panel says what the last
+    // attempt was told, and the arc keeps turning.
+    const bool giveUp = fails > 0 && (joinIsHopeless(reason) || tick - lastOnline > pdMS_TO_TICKS(45000));
+    const char* retryHint =
+        board::kHasBootKey ? "Hold BOOT for 3 s to set it up again." : "Use the web page, Forget Wi-Fi.";
+
     if (net == ui::Net::Unprovisioned) {
       ui::setNet(net, board::kWifiPortal ? "Wi-Fi setup: join \"adsb-setup\"" : "Set up Wi-Fi with the ESP-Touch app (v2)");
-    } else if (net == ui::Net::Connecting && WiFiManager::portalActive()) {
+    } else if (net == ui::Net::Connecting && portal) {
       // The portal opened either because there were no credentials or because the
       // stored network stopped answering; the same instruction covers both.
       ui::setNet(net, "Wi-Fi setup: join \"adsb-setup\"");
-    } else if (net == ui::Net::Connecting && tick < pdMS_TO_TICKS(20000)) {
-      ui::setNet(net, "Connecting to Wi-Fi...");
-    } else if (net == ui::Net::Connecting && board::kHasBootKey) {
-      // Credentials can be stale, e.g. left in NVS by the board's factory firmware.
-      ui::setNet(net, "Can't join Wi-Fi.\nHold BOOT for 3 s to set it up again.");
+    } else if (net == ui::Net::Connecting && giveUp) {
+      ui::setNet(net, "Can't join Wi-Fi: " + joinReasonText(reason) + "\n" + retryHint);
+    } else if (net == ui::Net::Connecting && fails > 0) {
+      // Still trying: this is the last attempt's reason, not a verdict.
+      ui::setNet(net, "Joining Wi-Fi...\n" + joinReasonText(reason));
     } else if (net == ui::Net::Connecting) {
-      ui::setNet(net, "Can't join Wi-Fi.\nUse the web page, Forget Wi-Fi.");
+      ui::setNet(net, "Joining Wi-Fi...");
     } else {
       ui::setNet(net, "");
     }
+    ui::setBusy(net == ui::Net::Connecting && !portal && !giveUp);
     vTaskDelay(pdMS_TO_TICKS(50));
   }
 }

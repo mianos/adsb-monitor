@@ -162,6 +162,8 @@ struct State {
   HexMap<Point> painted;
   std::vector<std::string> rowHex;
   Net net = Net::Connecting;
+  bool busy = false;      // something with a known end is being waited for
+  float spin = 0;         // the busy arc's start angle, degrees
   std::string message;
   std::string error;
   int lastMinute = -1;
@@ -170,6 +172,7 @@ struct State {
 // Written from other tasks, picked up by the tick timer.
 std::mutex s_inMutex;
 Net s_inNet = Net::Connecting;
+bool s_inBusy = false;
 std::string s_inMessage;
 bool s_inHomeDirty = false;
 double s_inLat = 0, s_inLon = 0;
@@ -984,6 +987,43 @@ bool renderBackground() {
   return true;
 }
 
+// The busy arc sits above the message, far enough that a one-line message
+// under it does not touch: the message is moved down while the arc shows.
+constexpr int kBusyR = 15;
+constexpr int kBusyFromCentre = 52;
+
+void busyArea(lv_area_t& area) {
+  lv_area_t box;
+  lv_obj_get_coords(s_scope, &box);
+  const int cx = box.x1 + kScope / 2, cy = box.y1 + kScope / 2 - kBusyFromCentre;
+  area = {cx - kBusyR - 3, cy - kBusyR - 3, cx + kBusyR + 3, cy + kBusyR + 3};
+}
+
+void drawBusy(lv_layer_t* layer, int cx, int cy) {
+  lv_draw_arc_dsc_t d;
+  lv_draw_arc_dsc_init(&d);
+  d.color = kCoast;
+  d.width = 3;
+  d.opa = LV_OPA_80;
+  d.center = {static_cast<lv_coord_t>(cx), static_cast<lv_coord_t>(cy - kBusyFromCentre)};
+  d.radius = kBusyR;
+  // A quarter turn, so its speed reads as a rotation rather than a pulse.
+  const float start = s.spin;
+  d.start_angle = static_cast<lv_value_precise_t>(start);
+  d.end_angle = static_cast<lv_value_precise_t>(start + 90);
+  lv_draw_arc(layer, &d);
+}
+
+// 80 ms is one frame's worth of a turn every second and a half: fast enough to
+// read as motion, cheap enough not to matter next to the sweep.
+void busyTick(lv_timer_t*) {
+  if (!s.busy) return;
+  s.spin = std::fmod(s.spin + 20.0f, 360.0f);
+  lv_area_t area;
+  busyArea(area);
+  lv_obj_invalidate_area(s_scope, &area);
+}
+
 void drawScope(lv_event_t* e) {
   lv_layer_t* layer = lv_event_get_layer(e);
   lv_area_t box;
@@ -994,6 +1034,8 @@ void drawScope(lv_event_t* e) {
   lv_draw_image_dsc_init(&bg);
   bg.src = &s_bgBuf;
   lv_draw_image(layer, &bg, &box);
+
+  if (s.busy) drawBusy(layer, cx, cy);
 
   // The strip being rendered; anything outside it would only be queued and clipped away.
   const lv_area_t strip = offset(layer->_clip_area, -cx, -cy);
@@ -1753,7 +1795,7 @@ void updateClock() {
 }
 
 void tick(lv_timer_t*) {
-  bool homeDirty, groundChanged, sweep, metric, coast;
+  bool homeDirty, groundChanged, sweep, metric, coast, busy;
   {
     std::lock_guard<std::mutex> g(s_inMutex);
     s.net = s_inNet;
@@ -1773,6 +1815,7 @@ void tick(lv_timer_t*) {
       s.homeLon = s_inLon;
       s.radiusNm = s_inRadius;
     }
+    busy = s_inBusy;
     groundChanged = s.ground != s_inGround;
     s.ground = s_inGround;
     coast = s_inCoast;
@@ -1781,6 +1824,12 @@ void tick(lv_timer_t*) {
   }
   applySweep(sweep);
   applyUnits(metric);
+  if (busy != s.busy) {
+    s.busy = busy;
+    // The message moves down to make room for the arc, and back up when it goes.
+    lv_obj_align(s_scopeMsg, LV_ALIGN_CENTER, 0, busy ? kBusyFromCentre / 2 : 0);
+    lv_obj_invalidate(s_scope);
+  }
   applyCoast(coast);
   if (homeDirty) {
     s.trails.clear();
@@ -2060,6 +2109,7 @@ void init(double homeLat, double homeLon, int radiusNm) {
 
   lv_timer_create(tick, 250, nullptr);
   lv_timer_create(sweepTick, kSweepFrameMs, nullptr);
+  lv_timer_create(busyTick, 80, nullptr);
 }
 
 void setHome(double lat, double lon, int radiusNm) {
@@ -2114,6 +2164,11 @@ void setNet(Net net, const std::string& message) {
   std::lock_guard<std::mutex> g(s_inMutex);
   s_inNet = net;
   s_inMessage = message;
+}
+
+void setBusy(bool busy) {
+  std::lock_guard<std::mutex> g(s_inMutex);
+  s_inBusy = busy;
 }
 
 }  // namespace ui

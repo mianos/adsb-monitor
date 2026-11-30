@@ -38,5 +38,9 @@ void onUnitsChosen(void (*cb)(bool metric));
 // Thread-safe; applied on the next UI tick. A non-empty message is shown across
 // the scope (provisioning, Wi-Fi reset).
 void setNet(Net net, const std::string& message);
+// A rotating arc beside the message, for a wait that has a known end: joining
+// Wi-Fi, or a fetch that is in progress. Nothing else animates while it shows,
+// so it is the only thing moving on the screen.
+void setBusy(bool busy);
 
 }  // namespace ui

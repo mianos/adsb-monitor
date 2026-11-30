@@ -583,7 +583,9 @@ void setBrightness(int percent) {
   // because at 100 the panel can drop out.
   if (percent > 97) percent = 97;
   expanderBit(board::kExpanderBacklight, percent > 0);
-  expanderWrite(0x05, static_cast<uint8_t>(percent * 255 / 100));
+  // The expander's backlight register is active low: 0 is full brightness and 255
+  // is dark, which is why a higher percentage used to dim the panel.
+  expanderWrite(0x05, static_cast<uint8_t>(255 - percent * 255 / 100));
 #else
   ledc_set_duty(LEDC_LOW_SPEED_MODE, kBlChannel, 1023 * percent / 100);
   ledc_update_duty(LEDC_LOW_SPEED_MODE, kBlChannel);

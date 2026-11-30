@@ -14,6 +14,10 @@ fieldset{border:1px solid #ddd;border-radius:6px;margin:0 0 1rem;padding:.6rem 1
 legend{font-weight:600;padding:0 .3rem}
 label{display:block;margin-top:.7rem;font-size:.9rem}
 input,select,textarea{width:100%;box-sizing:border-box;padding:.45rem;margin-top:.2rem;font-size:1rem;border:1px solid #ccc;border-radius:4px}
+input[type=range]{padding:0;border:0;background:transparent;-webkit-appearance:none;appearance:none;height:1.6rem}
+input[type=range]::-webkit-slider-runnable-track{height:.4rem;background:#d6dde3;border-radius:.2rem}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:1.4rem;height:1.4rem;margin-top:-.5rem;border-radius:50%;background:#2563eb;border:0}
+#bl{font-weight:600}
 small{color:#777}
 button{padding:.6rem 1.4rem;font-size:1rem;border:0;border-radius:4px;background:#2563eb;color:#fff;cursor:pointer}
 #status{margin-left:.8rem}
@@ -27,7 +31,7 @@ td,th{text-align:left;padding:.25rem .4rem;border-bottom:1px solid #eee}
 <fieldset><legend>Device</legend>
 <label>Hostname<input name="hostname" required pattern="[A-Za-z0-9]([A-Za-z0-9-]{0,30}[A-Za-z0-9])?">
 <small>Changing it restarts the monitor; it then answers as &lt;name&gt;.mianos.com</small></label>
-<label>Brightness (%)<input name="brightness" type="number" min="1" max="100" required></label>
+<label>Brightness <output id="bl">80</output>%<input name="brightness" type="range" min="1" max="100" step="1" required></label>
 <label>Timezone (POSIX TZ)<input name="tz" required>
 <small>Sydney: AEST-10AEDT,M10.1.0,M4.1.0/3</small></label>
 </fieldset>
@@ -77,7 +81,13 @@ function options(want){const t=table();if(!t)return;const keep=want??pv.value;pv
 pt.addEventListener('input',()=>options());
 function fill(c){for(const[k,v]of Object.entries(c)){if(k==='provider'||!f.elements[k])continue;
  if(k==='providers'){let t=v;try{t=JSON.stringify(JSON.parse(v),null,1);}catch(e){}pt.value=t;}else f.elements[k].value=v;}
- options(c.provider);}
+ options(c.provider);showB();}
+const bs=f.elements.brightness,bl=document.getElementById('bl');
+let bt=0;
+function showB(){bl.textContent=bs.value;}
+bs.addEventListener('input',()=>{showB();clearTimeout(bt);
+ bt=setTimeout(()=>{fetch('/brightness',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({brightness:Number(bs.value)})}).catch(()=>{});},250);});
 let cfg={},hlt={};
 function info(){const h=hlt,c=cfg;
  let s='Firmware '+h.version+' on '+h.partition+', up '+Math.round(h.uptime_s/60)+' min, data from '+h.provider+(h.feed_error?' ('+h.feed_error+')':'');

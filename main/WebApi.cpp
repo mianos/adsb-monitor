@@ -85,6 +85,7 @@ esp_err_t WebApi::start() {
       {.uri = "/config", .method = HTTP_POST, .handler = config_post_handler, .user_ctx = this},
       {.uri = "/aircraft", .method = HTTP_GET, .handler = aircraft_get_handler, .user_ctx = this},
       {.uri = "/reboot", .method = HTTP_POST, .handler = reboot_post_handler, .user_ctx = this},
+      {.uri = "/brightness", .method = HTTP_POST, .handler = brightness_post_handler, .user_ctx = this},
       {.uri = "/screenshot", .method = HTTP_GET, .handler = screenshot_get_handler, .user_ctx = this},
   };
   for (const httpd_uri_t& uri : routes) {
@@ -188,6 +189,29 @@ esp_err_t WebApi::firmware_post_handler(httpd_req_t* req) {
   vTaskDelay(pdMS_TO_TICKS(500));  // let the response flush
   esp_restart();
   return r;
+}
+
+// The slider posts here while it is dragged: applying through the settings hook
+// gives the panel the new level at once, without the whole config round trip (and
+// without the hostname change that can restart the board).
+esp_err_t WebApi::brightness_post_handler(httpd_req_t* req) {
+  auto* self = static_cast<WebApi*>(req->user_ctx);
+  char body[96] = {};
+  const int len = httpd_req_recv(req, body, sizeof body - 1);
+  if (len <= 0) return sendJsonError(req, 400, "empty body");
+  cJSON* root = cJSON_ParseWithLength(body, len);
+  if (root == nullptr) return sendJsonError(req, 400, "bad json");
+  const cJSON* item = cJSON_GetObjectItemCaseSensitive(root, "brightness");
+  const int value = cJSON_IsNumber(item) ? item->valueint : -1;
+  cJSON_Delete(root);
+  if (value < 1 || value > 100) return sendJsonError(req, 400, "brightness must be 1-100");
+  JsonWrapper change;
+  change.AddItem("brightness", value);
+  self->settings_.loadFromJson(change);
+  self->settings_.save();
+  JsonWrapper resp;
+  resp.AddItem("brightness", value);
+  return send_json(req, resp);
 }
 
 esp_err_t WebApi::log_get_handler(httpd_req_t* req) {

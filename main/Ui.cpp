@@ -79,8 +79,8 @@ const lv_color_t kCoast = lv_color_hex(0x2c604a);
 // brightest of them is only as dark as the whole band used to bottom out at
 // (each level is roughly half its former value). The steps are still ~10 units
 // of green apart, which keeps them separable on the panel and offline.
-const lv_color_t kCoastHash[] = {lv_color_hex(0x122a1f), lv_color_hex(0x0c1c15),
-                                 lv_color_hex(0x07110c)};
+const lv_color_t kCoastHash[] = {lv_color_hex(0x1c4a36), lv_color_hex(0x163a29),
+                                 lv_color_hex(0x102a1d)};
 const lv_color_t kRingText = lv_color_hex(0x3f8f55);
 const lv_color_t kText = lv_color_hex(0xe6e6e6);
 const lv_color_t kDim = lv_color_hex(0x8a8a8a);
@@ -769,6 +769,11 @@ uint8_t s_roomSmooth[kMaxSegments];
 void drawCoast(int scale) {
   const uint16_t colour = lv_color_to_u16(kCoast);
   static_assert(coast::kLineCount == 3, "kCoastHash needs one shade per parallel");
+  static bool logged = false;
+  if (!logged) {
+    logged = true;
+    ESP_LOGI("adsb", "coast style: spacing %d, %d parallels", coast::kLineSpacing, coast::kLineCount);
+  }
   uint16_t shades[coast::kLineCount];  // inland ramp, one shade per parallel, lightest first
   for (int i = 0; i < coast::kLineCount; ++i) shades[i] = lv_color_to_u16(kCoastHash[i]);
   const auto inked = [&](uint16_t c) {

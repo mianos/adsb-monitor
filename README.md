@@ -197,6 +197,16 @@ ranges:
 ./build.sh flash
 ```
 
+The 7" boards use twice the pixels for the same geometry, so their header is cut
+with a wider land band and shading out to 25 nm, which is where their default
+range sits:
+
+```sh
+./tools/coastgen.py --lat -33.9200194 --lon 151.1998104 --ranges 5,10,25,50 \
+    --tol-px 1,1,1.4,2 --scope 600 --radius-px 290 \
+    --line-spacing 4 --shade-ranges 5,10,25 --out main/Coastline600.h
+```
+
 `--tol-px` takes one value for all ranges or one per range; the coarse ranges
 need more, or a harbour two pixels wide turns to smear. `--no-harbours` goes
 back to coastline only, and `--skip-relation ID` drops a water polygon by id.

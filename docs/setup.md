@@ -247,7 +247,25 @@ disk and correct. `systemctl restart caddy` fixed it immediately. So: reload nor
 but if a *new* name fails the handshake with that alert, restart rather than debug the
 certificate.
 
-## 10. Rebuild checklist
+## 10. Flashing the panel
+
+The build is ordinary (`BOARD=ws7b ./build.sh` on esp-builder), but writing it over
+USB is not: large writes drop on this board, so the app goes in **32 KB chunks at
+115200**, each one a separate `esptool write_flash` at its offset. That is ~52
+invocations and four minutes.
+
+Two things that cost an hour each:
+
+- **Every chunk ends with a reset**, and the bootloader then tries to boot a
+  half-written image, fails, and rolls back to the other OTA slot. After the last
+  chunk, write `ota_data_initial.bin` to `0xf000` to point the selector back at the
+  slot you just filled — otherwise the board comes up on the *old* firmware and looks
+  like the flash failed.
+- **The partition table has to be written once** (`0x8000`) for the `assets`
+  partition, since that is a table change rather than an app change. Appending it
+  moves nothing, so NVS survives and Wi-Fi credentials are kept.
+
+## 11. Rebuild checklist
 
 1. `incus launch images:debian/13 coast`
 2. wait for the `131.84.1.x` address

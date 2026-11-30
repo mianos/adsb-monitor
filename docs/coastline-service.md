@@ -1,12 +1,13 @@
 # Coastline as a service
 
-Design only. No code yet.
+**Status, 30 Nov: all of it is running.** `coastgen.py --format bin` emits the blob,
+`/v1/coast` serves it from the `coast` container behind `https://adsb.mianos.com`
+with a console page at `/`, and the panel keeps a fetched map in the `assets`
+partition. Nobody presses Generate: saving a latitude and longitude is the whole
+interaction, and the panel asks for the matching coastline by itself.
 
-**Status, 30 Nov:** the first two pieces are running. `coastgen.py --format bin`
-emits the blob, and `/v1/coast` serves it from the `coast` container behind
-`https://adsb.mianos.com`, with a console page at `/` for looking at a map before it
-is installed. The firmware half — the `assets` partition and the Generate button — is
-still design.
+Verified on the 7B: a location change produced a fetch, an install and a redraw in
+96 s; the same map came back from flash 470 ms after a reboot, before Wi-Fi was up.
 
 **The shape.** The panel already stores the customer's latitude and longitude: the
 config page has had those two fields all along, because the feed URL is
@@ -115,8 +116,9 @@ Coastline   [ Generate ]    Map: Sydney · 4 ranges · 30 Nov
                             (no map for this location)
 ```
 
-`Generate` posts to the panel, which builds the URL from the settings it already has,
-fetches, verifies the CRC, writes the spare slot, and reboots. The page polls a
+Saving the location is the trigger — there is no button. The panel builds the URL from
+the settings it has just saved, fetches in a background task, verifies the CRC, writes
+the spare slot and repaints, with no reboot. The page polls a
 status endpoint and shows *Fetching map…* then *Restarting*. About 20 s, once.
 
 TLS needs no new machinery: `main/Feed.cpp` already fetches the aircraft feed over

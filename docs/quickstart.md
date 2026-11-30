@@ -37,14 +37,21 @@ router offers one network name for both bands it will be fine. If it only offers
 5 GHz, the monitor will not see it — turn on the 2.4 GHz network, or give it its own
 name, and try again.
 
-## 3. That's it
+## 3. Tell it where you are
+
+On the settings page, put your latitude and longitude in the two boxes and save.
+That does two things: it centres the radar on you, and it fetches the coastline for
+that spot, which takes about a minute. If you are not sure of the numbers, any map
+app will give them to you — south and west are negative.
+
+## 4. That's it
 
 The screen fills with the aircraft near you. The number under the scope tells you how
 many are in the air and how many seconds ago it last checked.
 
 - **The rings** are distance from you: 5, 10, 25 and 50 nautical miles.
-- **The green line** is the coast near your home — it was cut to your address before
-  the monitor was shipped.
+- **The green line** is the coast around you. It is made for the latitude and
+  longitude on the settings page, so it follows the monitor when you move it.
 - **Tap an aircraft** for its callsign, altitude and speed. Tap empty space to clear.
 
 The gear in the corner opens the settings: **Brightness** with − and +, **Sweep** for
@@ -62,7 +69,7 @@ way down.
 | **Wi-Fi connecting** for more than a minute | Usually a wrong password, or a 5 GHz-only network. Join **adsb-setup** again and re-enter it. |
 | **Fetching** and nothing appears | It is on your Wi-Fi but cannot reach the aircraft data. Check the internet is working; it can take a minute after a restart. |
 | **0 in the air** | Nobody is flying within 50 nm, which happens at quiet times. If it stays at 0 for hours, the location may be wrong — see below. |
-| The coastline is somewhere else | The map was cut for a different address. Get in touch and we'll send a new one. |
+| The coastline is somewhere else | Check the latitude and longitude on the settings page. The monitor fetches a coastline for whatever is in those two boxes, so a typo puts the coast in the wrong place. |
 | It won't join after you change your router | Join **adsb-setup** and enter the new network. It does not need to be told the old one is gone. |
 
 ## Two small things worth knowing
@@ -70,9 +77,11 @@ way down.
 It uses about 10 MB of internet an hour, continuously. If your connection is metered,
 that is worth knowing before you leave it running for a month.
 
-If you move house, the coastline will be wrong but everything else still works. Tell
-us the new address and we'll send a map for it — it takes a few seconds to install
-and nothing else on the monitor changes.
+If you move house, change the latitude and longitude on the settings page and the
+monitor fetches the coastline for the new place by itself. It takes a minute the
+first time — the coast is being cut to order at the other end — and the old map
+stays on screen until the new one is ready. If it cannot reach the map service it
+keeps the old one and tries again at the next restart; nothing else changes.
 
 ---
 

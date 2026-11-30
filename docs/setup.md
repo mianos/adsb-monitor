@@ -264,6 +264,16 @@ Two things that cost an hour each:
 - **The partition table has to be written once** (`0x8000`) for the `assets`
   partition, since that is a table change rather than an app change. Appending it
   moves nothing, so NVS survives and Wi-Fi credentials are kept.
+- **The screen can come up black after a flashing run, and only a pulled plug
+  fixes it.** The expander keeps the panel powered throughout, so each of the ~52
+  resets drops the RGB signal mid-frame with the glass still on; the panel can
+  latch its backlight off. The firmware now holds VDD low for 250 ms at every boot,
+  which is a real power cycle for the panel, so a soft reboot clears it — but if a
+  unit ever comes up dark with the UI demonstrably rendering (`/screenshot` returns
+  a normal frame), unplug it for ten seconds before suspecting hardware.
+- **Use fewer, larger chunks when the link allows it.** 256 KB at 460800 is eight
+  resets instead of fifty-six, and each reset is one chance to trip the above. Fall
+  back to 32 KB only for a link that will not hold.
 
 ## 11. Rebuild checklist
 

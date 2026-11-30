@@ -550,13 +550,17 @@ void init() {
   expanderWrite(0x02, 0xff);  // every pin an output
   s_expanderOut = 0x00;       // backlight off, panel and touch held in reset
   expanderWrite(0x03, s_expanderOut);
+  // A software restart leaves the expander holding its outputs, so VDD has to be
+  // brought down for long enough that the panel actually loses power. It was one
+  // I2C write apart, which is not a power cycle: after a flashing run - 56 resets
+  // with the glass powered throughout - the panel came up with its backlight
+  // latched off and stayed black until the plug was pulled.
+  vTaskDelay(pdMS_TO_TICKS(250));
   // The panel's VCOM rail hangs off EXIO6; with it low the glass stays black even
   // though the RGB data is arriving, which reads exactly like a broken panel.
   expanderBit(board::kExpanderLcdVdd, true);
-  // A software restart leaves the expander holding whatever it had, so the panel
-  // and touch controller need a real power-up sequence, not a quick one: the
-  // vendor's gives VDD, reset and the controller 50-200 ms each.
-  vTaskDelay(pdMS_TO_TICKS(50));
+  // The vendor's sequence gives VDD, reset and the controller 50-200 ms each.
+  vTaskDelay(pdMS_TO_TICKS(100));
 #else
   initBacklight();
 #endif

@@ -32,6 +32,14 @@ the layer is flushed, so a stack buffer or a temporary `std::string` is read
 back after it is gone — the header painted one-pixel slivers this way.
 Formatting for a row belongs in the `Row`, for a header in `s_headerText`.
 
+**The same goes for an image.** `lv_draw_image` copies the `lv_draw_image_dsc_t`
+but keeps the `src` pointer, and a variable image is that `lv_image_dsc_t`, read
+when the layer is flushed. A local one decoded to nothing at all: the glyphs
+were invisible until the descriptor moved to a static array (`Ui.cpp`,
+`drawGlyphs`). If the pixels can change, the buffer they point at has to outlive
+the frame too — `Glyphs` keeps the previous set for one generation for exactly
+that reason.
+
 ## Data from anywhere else
 
 **Treat every byte from HTTP, flash, NVS or the feed as hostile.** Check

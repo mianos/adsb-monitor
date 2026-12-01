@@ -107,6 +107,12 @@ Placement is a click on the map (an inverse haversine from the pixel) or a typed
 latitude and longitude. The screenshot check: `curl -o screen.bmp
 http://<host>/screenshot` after saving.
 
+The airport, the bridge, the opera house and the Parramatta towers are about
+2–11 nm from the default Sydney centre. The bridge and the opera house are a
+kilometre apart, so at 25 nm their glyphs sit on top of each other — four pixels
+between centres — and they separate at 10 nm and below. Nothing is hidden: what
+the page shows overlapped is what the panel shows overlapped.
+
 ## 5. Where the drawing sits
 
 `Ui.cpp` bakes the glyphs into the scope background, after the coast and before

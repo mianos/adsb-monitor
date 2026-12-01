@@ -237,9 +237,13 @@ into **Landmarks** on the settings page, drag it to where it belongs, give it a
 colour — and saved to the monitor, which draws them at every boot, before Wi-Fi is
 up.
 
+![The landmark editor: the same coastline and rings the scope draws, with four glyphs placed](docs/landmarks.png)
+
 The page shows the same coastline the scope is drawing, with the range rings, so a
 glyph can be put on the harbour rather than at whatever latitude the file happened
-to be authored for. The masks are packed in the browser and the monitor validates
+to be authored for. Two landmarks a kilometre apart — the bridge and the opera
+house — overlap at 25 nm and separate as the range comes down, which is what the
+preview shows too. The masks are packed in the browser and the monitor validates
 the whole set before using any of it; a torn write costs the new set and not the
 old one.
 

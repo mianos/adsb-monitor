@@ -49,6 +49,27 @@ size_t s_blobLen = 0;
 bool s_stored = false;
 uint32_t s_generation = 0;
 
+// The set a frame may still be reading. A POST frees the old masks and blob at
+// once; the UI task could be halfway through drawing them. Keeping one
+// generation alive costs a few kilobytes and removes the race.
+uint8_t* s_retiredAlpha[kMax];
+int s_retiredCount = 0;
+uint8_t* s_retiredBlob = nullptr;
+
+void retire() {
+  for (int i = 0; i < s_retiredCount; ++i) heap_caps_free(s_retiredAlpha[i]);
+  if (s_retiredBlob != nullptr) heap_caps_free(s_retiredBlob);
+  s_retiredCount = 0;
+  s_retiredBlob = nullptr;
+  for (int i = 0; i < s_count; ++i) {
+    s_retiredAlpha[i] = s_alpha[i];
+    s_alpha[i] = nullptr;
+  }
+  s_retiredCount = s_count;
+  s_retiredBlob = s_blob;
+  s_blob = nullptr;
+}
+
 // Scratch for a set being validated. Static, not on the caller's stack: it is
 // over a kilobyte, and the httpd task's stack is not generous.
 struct Built {
@@ -203,8 +224,7 @@ bool adopt(const uint8_t* blob, size_t len) {
   }
   memcpy(copy, blob, len);
 
-  for (int i = 0; i < s_count; ++i) heap_caps_free(s_alpha[i]);
-  if (s_blob != nullptr) heap_caps_free(s_blob);
+  retire();
   s_blob = copy;
   s_blobLen = len;
   s_count = b.count;
@@ -219,8 +239,7 @@ bool adopt(const uint8_t* blob, size_t len) {
 }
 
 void clear() {
-  for (int i = 0; i < s_count; ++i) heap_caps_free(s_alpha[i]);
-  if (s_blob != nullptr) heap_caps_free(s_blob);
+  retire();
   s_count = 0;
   s_blob = nullptr;
   s_blobLen = 0;

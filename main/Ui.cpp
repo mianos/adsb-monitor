@@ -955,6 +955,9 @@ bool coastApplies() {
 // they belong under the rings. Baked into the background image rather than
 // drawn per strip, because nothing about them moves between range changes.
 void drawGlyphs(lv_layer_t* layer, int cx, int cy) {
+  // The draw task keeps the descriptor until the layer is flushed, so it cannot
+  // be a local: one per glyph, rewritten each rebuild.
+  static lv_image_dsc_t s_dsc[glyphs::kMax];
   const int n = glyphs::count();
   for (int i = 0; i < n; ++i) {
     const glyphs::Glyph* g = glyphs::at(i);
@@ -970,7 +973,8 @@ void drawGlyphs(lv_layer_t* layer, int cx, int cy) {
     if (!inWindow(pos, cx, cy)) continue;  // the case hides the square's corners
 
     // A8 is a mask: the draw code blends it in the one colour it is given.
-    lv_image_dsc_t src = {};
+    lv_image_dsc_t& src = s_dsc[i];
+    src = {};
     src.header.magic = LV_IMAGE_HEADER_MAGIC;
     src.header.cf = LV_COLOR_FORMAT_A8;
     src.header.w = static_cast<uint32_t>(g->w);

@@ -97,6 +97,8 @@ Open `http://adsb/` or `http://adsb.mianos.com/`. You can change:
 - time zone
 - your location, and the range to show (5, 10, 25 or 50 nm)
 - how aircraft on the ground are shown, the units, the radar sweep and the coastline
+- landmarks: small glyphs for the airport, the bridge, the opera house, placed on
+  a map and drawn at that spot on the scope (see [Landmarks](#landmarks))
 - where the data comes from (see [Data providers](#data-providers))
 
 Changing the network name restarts the monitor. Every other change applies
@@ -109,6 +111,8 @@ curl http://adsb.mianos.com/config
 curl -X POST -d '{"radius_nm":50}' http://adsb.mianos.com/config
 curl http://adsb.mianos.com/aircraft
 curl -o screen.bmp http://adsb.mianos.com/screenshot   # what the display shows now
+curl -o glyphs.bin http://adsb.mianos.com/glyphs.bin    # the landmark set
+curl -o coast.bin  http://adsb.mianos.com/coast.bin     # the coastline it draws
 ```
 
 ## Coastline
@@ -224,6 +228,24 @@ For selling units, where the map has to be made per customer instead of baked at
 build time, see [docs/coastline-service.md](docs/coastline-service.md) — the design
 for a hosted generator, and why the map should become a 7 KB blob rather than part
 of the image. The host it runs on is [docs/setup.md](docs/setup.md).
+
+## Landmarks
+
+The scope can carry a few glyphs pinned to places: the airport, the bridge, the
+opera house, a block of towers. They are made in the browser — drop an SVG or PNG
+into **Landmarks** on the settings page, drag it to where it belongs, give it a
+colour — and saved to the monitor, which draws them at every boot, before Wi-Fi is
+up.
+
+The page shows the same coastline the scope is drawing, with the range rings, so a
+glyph can be put on the harbour rather than at whatever latitude the file happened
+to be authored for. The masks are packed in the browser and the monitor validates
+the whole set before using any of it; a torn write costs the new set and not the
+old one.
+
+Up to 24 glyphs, 8 KB in all, stored in the same `assets` partition as the
+coastline. The format, the partition layout and why it is flash rather than a
+fetch are in [docs/landmarks.md](docs/landmarks.md).
 
 ## Data providers
 

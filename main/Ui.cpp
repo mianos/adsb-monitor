@@ -2231,7 +2231,6 @@ void init(double homeLat, double homeLon, int radiusNm) {
   updateRange();
   updateGroundButtons();
 
-  lv_obj_send_event(s_configBtn, LV_EVENT_CLICKED, nullptr);  // TEMP: open settings for a screenshot
   lv_timer_create(tick, 250, nullptr);
   lv_timer_create(sweepTick, kSweepFrameMs, nullptr);
   lv_timer_create(busyTick, 80, nullptr);

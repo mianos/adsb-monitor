@@ -42,6 +42,9 @@ On your phone:
 4. Your phone will drop back to your normal network. That's expected.
 
 The monitor restarts, joins your Wi-Fi, and starts showing aircraft. Allow a minute.
+When it joins, the screen tells you the address of its settings page for a few
+seconds: **http://adsb.local**, or an IP address if the name does not resolve on
+your phone.
 
 One thing that catches people out: the monitor uses the **2.4 GHz** band. If your
 router offers one network name for both bands it will be fine. If it only offers
@@ -56,8 +59,8 @@ that spot, which takes about a minute. If you are not sure of the numbers, any m
 app will give them to you — south and west are negative.
 
 The settings page is at **http://adsb.local** from a phone or laptop on the same
-network, or at whatever address your router lists for it. It shows its own address
-at the top of the page.
+network, or at the IP address the screen showed. The gear menu keeps both under
+**Web page**, so you can always find it again.
 
 ## 4. The little symbols
 

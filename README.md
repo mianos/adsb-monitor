@@ -242,9 +242,9 @@ up.
 The page shows the same coastline the scope is drawing, with the range rings, so a
 glyph can be put on the harbour rather than at whatever latitude the file happened
 to be authored for. The mask is authored at the size the panel draws — 24, 32, 40
-or 48 px — so there is no resampling between the browser and the glass; 48 is the
-detailed end, and the airport, the bridge, the opera house and the towers are
-currently at 48. Two landmarks a kilometre apart — the bridge and the opera
+or 48 px — so there is no resampling between the browser and the glass. 48 is the
+detailed end; 24 and 32 keep the scope readable, and a glyph smaller than its
+drawing can carry loses its inside lines first. Two landmarks a kilometre apart — the bridge and the opera
 house — overlap at 25 nm and separate as the range comes down, which is what the
 preview shows too. The masks are packed in the browser and the monitor validates
 the whole set before using any of it; a torn write costs the new set and not the

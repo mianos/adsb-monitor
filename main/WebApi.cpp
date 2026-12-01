@@ -125,6 +125,8 @@ void WebApi::populate_healthz_fields(WebContext*, JsonWrapper& json) {
   json.AddItem("reset_reason", std::string(resetReasonName(esp_reset_reason())));
   json.AddItem("aircraft", static_cast<int>(feed::latest()->aircraft.size()));
   json.AddItem("landmarks", glyphs::count());
+  json.AddItem("glyph_px", glyphs::kPx);
+  json.AddItem("glyph_max_px", glyphs::kMaxPx);
   json.AddItem("provider", feed::provider());
   json.AddItem("feed_error", feed::lastError());
   const feed::Status fs = feed::status();

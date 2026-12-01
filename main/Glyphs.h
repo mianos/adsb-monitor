@@ -20,10 +20,12 @@
 // rejected whole and the set in use is left alone.
 namespace glyphs {
 
-// Landmarks are drawn this many pixels across on this board's scope. The masks
-// are authored larger and averaged down, which is also what keeps the same file
-// usable on the 4" panel.
+// What "32 px" means on this board's scope: the page authors at that size and
+// the panel draws it untouched, so nothing is resampled on the way to the glass.
 constexpr int kPx = board::kHeight * 32 / 600;
+// A glyph may be authored up to 48 px (on a 600 px scope) for more detail; the
+// 4" panel scales that by its own kPx, since it has a third of the pixels.
+constexpr int kMaxPx = kPx * 48 / 32;
 
 constexpr int kMax = 24;
 

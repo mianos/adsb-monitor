@@ -63,6 +63,8 @@ td,th{text-align:left;padding:.25rem .4rem;border-bottom:1px solid #eee}
 <canvas id="lmap" width="420" height="420"></canvas>
 <p id="lmapnote" style="margin:.5rem 0 .2rem;font-size:.85rem;color:#666">Click the map to place the selected landmark; drag one to move it.</p>
 <label>Colour for new landmarks <input id="lcolour" type="color" value="#f2b134" style="width:3rem;padding:0;height:2.1rem"></label>
+<label>Size for new landmarks <select id="lsize"><option value="24">Small, 24 px</option><option value="32" selected>Standard, 32 px</option><option value="40">Large, 40 px</option><option value="48">Largest, 48 px</option></select>
+<small>The panel draws it at this size, untouched. Bigger carries more detail and covers more radar: 8 KB holds sixteen at 32 px and seven at 48. On the 4" panel they are about half.</small></label>
 <label>Add from an SVG or PNG
 <input id="lfile" type="file" accept=".svg,image/svg+xml,.png,image/png" multiple>
 <small>One landmark per file. The ink is cropped and scaled; black on transparent works best, and so does a white glyph on a transparent background.</small></label>
@@ -118,7 +120,7 @@ function info(){const h=hlt,c=cfg;
  document.getElementById('info').textContent=where?s+' — '+where:s;
  document.getElementById('wnet').textContent=ip?('On the network at '+ip+(name?' ('+name+'.local)':'')):'Not on a network yet.';}
 fetch('/config').then(r=>r.json()).then(c=>{cfg=c;fill(c);info();}).catch(()=>st.textContent='Could not load settings');
-fetch('/healthz').then(r=>r.json()).then(h=>{hlt=h;info();}).catch(()=>{});
+fetch('/healthz').then(r=>r.json()).then(h=>{hlt=h;if(h.glyph_px)L.kpx=h.glyph_px;info();drawMap();}).catch(()=>{});
 function loadAircraft(){fetch('/aircraft').then(r=>r.json()).then(d=>{
  const tb=document.getElementById('ac');tb.replaceChildren();
  for(const a of d.aircraft){const tr=document.createElement('tr');
@@ -130,7 +132,7 @@ loadAircraft();setInterval(loadAircraft,10000);
 const lmap=document.getElementById('lmap'),lctx=lmap.getContext('2d');
 const llist=document.getElementById('llist'),lstEl=document.getElementById('lst');
 const LW=lmap.width,LH=lmap.height,LCX=LW/2,LCY=LH/2,LR=Math.round(LW/2-14);
-const L={glyphs:[],sel:-1,home:null,range:25,coast:null};
+const L={glyphs:[],sel:-1,home:null,range:25,coast:null,kpx:32};
 const NM_PER_DEG_LAT=60;
 
 const LCRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1);t[n]=c>>>0;}return t;})();
@@ -237,7 +239,7 @@ function glyphCanvas(g,px){
 /* Ink from an uploaded image: alpha when the file is transparent, otherwise
    darkness, so a black glyph on white and a white glyph on transparent both
    come out as a mask. */
-function maskFromImage(img){
+function maskFromImage(img,target){
   const S=96,c=document.createElement('canvas');c.width=S;c.height=S;
   const x=c.getContext('2d');
   const iw=img.naturalWidth||img.width||S,ih=img.naturalHeight||img.height||S;
@@ -257,7 +259,7 @@ function maskFromImage(img){
   }
   if(bx1<bx0||by1<by0)return null;
   const bw=bx1-bx0+1,bh=by1-by0+1;
-  const scale=Math.min(48,96)/Math.max(bw,bh);
+  const scale=Math.min(target,96)/Math.max(bw,bh);
   const w=Math.max(1,Math.round(bw*scale)),h=Math.max(1,Math.round(bh*scale));
   const mask=new Uint8Array(w*h);
   for(let y=0;y<h;y++){
@@ -272,11 +274,12 @@ function maskFromImage(img){
   return {w:w,h:h,mask:mask};
 }
 
-// What the panel draws a landmark at, mapped into this preview: it scales the
-// mask to 32 px on a 600 px scope, so the preview shows the same footprint.
-function panelGlyphPx(){
-  const scope=L.coast?L.coast.scope:600,radius=L.coast?L.coast.radius:290;
-  return Math.max(10,Math.round(scope*32/600*LR/radius));
+// The mask is authored in 600-scope pixels; the panel draws kpx/32 of that, and
+// the preview maps the panel's radius onto LR. So this is the same footprint the
+// scope shows, not the size of the file.
+function drawnPx(g){
+  const blobR=L.coast?L.coast.radius:290;
+  return Math.max(6,Math.round(g.w*L.kpx/32*LR/blobR));
 }
 
 function drawMap(){
@@ -295,7 +298,7 @@ function drawMap(){
   L.glyphs.forEach((g,i)=>{
     const p=lproj(g.lat,g.lon);
     if(p.d>L.range*1.1)return;
-    const px=panelGlyphPx();
+    const px=drawnPx(g);
     const c=glyphCanvas(g,px);
     lctx.globalAlpha=0.95;
     lctx.drawImage(c,Math.round(p.x-px/2),Math.round(p.y-px/2));
@@ -432,7 +435,7 @@ document.getElementById('lfile').addEventListener('change',async e=>{
     const file=await loadGlyphFile(original);
     const img=new Image();
     img.onload=()=>{
-      const m=maskFromImage(img);
+      const m=maskFromImage(img,Number(document.getElementById('lsize').value)||32);
       URL.revokeObjectURL(img.src);
       if(!m){lstEl.textContent='No ink found in '+file.name;return;}
       if(L.glyphs.length>=24){lstEl.textContent='At most 24 landmarks.';return;}

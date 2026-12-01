@@ -87,14 +87,21 @@ void release(Built& b) {
   b.count = 0;
 }
 
-// One 4-bit mask, averaged down to this scope's size. The source box for each
-// output pixel is computed in integers so the rows partition exactly: no pixel
-// is read twice, none is skipped, and the last one cannot run off the end.
+// One 4-bit mask, scaled for this scope. The source box for each output pixel is
+// computed in integers so the rows partition exactly: no pixel is read twice,
+// none is skipped, and the last one cannot run off the end.
+//
+// The mask is authored in "600 px scope" pixels; this board draws kPx/32 of that.
+// A mask authored at the board's own kPx therefore comes out 1:1 — no resampling,
+// which is what made every glyph soft when the page always authored at 48.
 bool scaleMask(const uint8_t* src, int w, int h, uint8_t** out, int* ow, int* oh) {
   const int stride = (w + 1) / 2;
-  const float k = static_cast<float>(kPx) / std::max(w, h);
-  const int tw = std::clamp(static_cast<int>(std::lround(w * k)), 1, kPx);
-  const int th = std::clamp(static_cast<int>(std::lround(h * k)), 1, kPx);
+  const int base = std::max(w, h);
+  const int target = std::clamp(static_cast<int>(std::lround(base * static_cast<float>(kPx) / 32.0f)),
+                                8, std::max(8, kMaxPx));
+  const float k = static_cast<float>(target) / base;
+  const int tw = std::clamp(static_cast<int>(std::lround(w * k)), 1, kMaxPx);
+  const int th = std::clamp(static_cast<int>(std::lround(h * k)), 1, kMaxPx);
   uint8_t* dst = psram(static_cast<size_t>(tw) * th);
   if (dst == nullptr) return false;
   for (int y = 0; y < th; ++y) {

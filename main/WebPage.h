@@ -71,6 +71,7 @@ td,th{text-align:left;padding:.25rem .4rem;border-bottom:1px solid #eee}
 <ul id="llist"></ul>
 <p><button type="button" id="lsave">Save landmarks</button><span id="lst"></span></p>
 <small>Stored on the monitor and drawn at every boot, before Wi-Fi is up. The set shares 8 KB of flash with nothing else, which is about a dozen glyphs at this size.</small>
+<small>The four on this monitor: control tower, arch bridge, opera house and city, from <a href="https://game-icons.net" target="_blank" rel="noopener">game-icons.net</a> by Delapouite, CC BY 3.0.</small>
 </fieldset>
 <fieldset><legend>Data source</legend>
 <label>Provider<select name="provider"></select></label>
@@ -248,12 +249,22 @@ function maskFromImage(img,target){
   const d=x.getImageData(0,0,S,S).data;
   let transparent=false;
   for(let i=3;i<d.length;i+=4)if(d[i]<250){transparent=true;break;}
+  // Opaque artwork is either ink on white or a white glyph on black. The four
+  // corners say which: a black frame means the bright pixels are the glyph, as
+  // on every game-icons.net file.
+  let darkFrame=0;
+  for(const i of [0,S-1,S*(S-1),S*S-1]){
+    const a=d[4*i+3]/255;
+    const l=(0.2126*d[4*i]+0.7152*d[4*i+1]+0.0722*d[4*i+2])/255;
+    if(a>0.9&&l<0.2)darkFrame++;
+  }
+  const lightInk=!transparent&&darkFrame>=3;
   const ink=new Float32Array(S*S);
   let bx0=S,bx1=-1,by0=S,by1=-1;
   for(let y=0;y<S;y++)for(let xx=0;xx<S;xx++){
     const i=y*S+xx,a=d[4*i+3]/255;
     const lum=(0.2126*d[4*i]+0.7152*d[4*i+1]+0.0722*d[4*i+2])/255;
-    const v=transparent?a:a*(1-lum);
+    const v=transparent?a:(lightInk?lum*a:a*(1-lum));
     ink[i]=v;
     if(v>0.04){if(xx<bx0)bx0=xx;if(xx>bx1)bx1=xx;if(y<by0)by0=y;if(y>by1)by1=y;}
   }

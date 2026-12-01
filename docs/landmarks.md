@@ -99,8 +99,8 @@ Uploads are rasterised in the browser, not on the panel:
 - the ink is cropped to its bounding box and box-filtered down to 48 px on its
   long side, then quantised to 4 bits.
 
-The size is chosen at upload — 24, 32, 40 or 48 px — and the mask is authored at
-exactly that size, so the panel draws it 1:1: no resampling between the browser and
+The size is chosen at upload — 24, 32, 40 or 48 px, with 24 the default — and the
+mask is authored at exactly that size, so the panel draws it 1:1: no resampling between the browser and
 the glass. (The first cut authored everything at 48 and the panel averaged it down
 to 32, which is a 2/3 blur on every glyph; that is why they looked soft.) On a
 smaller board the mask is scaled by its `kPx / 32`, so the 4" panel draws a 48 px

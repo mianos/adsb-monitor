@@ -73,7 +73,7 @@ the drawing simple — a silhouette reads, fine detail does not.
 
 ## 5. That's it
 
-The screen fills with the aircraft near you. The number under the scope tells you how
+The screen fills with the aircraft near you. The line above the gear tells you how
 many are in the air and how many seconds ago it last checked.
 
 - **The rings** are distance from you: 5, 10, 25 and 50 nautical miles.

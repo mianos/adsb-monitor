@@ -47,8 +47,9 @@ mask offset below that overlaps them and is rejected. A row is `(width + 1) / 2`
 bytes; the last byte of an odd row has a zero low nibble.
 
 Limits: **24 glyphs, 8192 bytes** including the 12-byte slot header
-(`Glyphs.cpp` refuses to store more; the page refuses to pack more). At 40 px a
-glyph is 800 bytes, so a dozen fit. A wider, flatter icon costs less.
+(`Glyphs.cpp` refuses to store more; the page refuses to pack more). At 32 px a
+glyph is 512 bytes, so sixteen fit; at 48 px it is 1152 and seven do. A wider,
+flatter icon costs less.
 
 ## 2. Why it lives in flash
 
@@ -98,10 +99,13 @@ Uploads are rasterised in the browser, not on the panel:
 - the ink is cropped to its bounding box and box-filtered down to 48 px on its
   long side, then quantised to 4 bits.
 
-The panel averages that down again to `glyphs::kPx` — 32 px on the 600 px scope
-of the 7" boards, 17 px on the 4" one — so the same file suits both. A glyph is
-drawn as an A8 image with the glyph's colour as `recolor`: one blend, no per-pixel
-arithmetic of ours.
+The size is chosen at upload — 24, 32, 40 or 48 px — and the mask is authored at
+exactly that size, so the panel draws it 1:1: no resampling between the browser and
+the glass. (The first cut authored everything at 48 and the panel averaged it down
+to 32, which is a 2/3 blur on every glyph; that is why they looked soft.) On a
+smaller board the mask is scaled by its `kPx / 32`, so the 4" panel draws a 48 px
+glyph at 25. A glyph is drawn as an A8 image with its colour as `recolor`: one
+blend, no per-pixel arithmetic of ours.
 
 Placement is a click on the map (an inverse haversine from the pixel) or a typed
 latitude and longitude. The screenshot check: `curl -o screen.bmp

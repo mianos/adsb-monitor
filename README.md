@@ -241,14 +241,17 @@ up.
 
 The page shows the same coastline the scope is drawing, with the range rings, so a
 glyph can be put on the harbour rather than at whatever latitude the file happened
-to be authored for. Two landmarks a kilometre apart — the bridge and the opera
+to be authored for. The mask is authored at the size the panel draws — 24, 32, 40
+or 48 px — so there is no resampling between the browser and the glass; 48 is the
+detailed end, and the airport, the bridge, the opera house and the towers are
+currently at 48. Two landmarks a kilometre apart — the bridge and the opera
 house — overlap at 25 nm and separate as the range comes down, which is what the
 preview shows too. The masks are packed in the browser and the monitor validates
 the whole set before using any of it; a torn write costs the new set and not the
 old one.
 
-Up to 24 glyphs, 8 KB in all, stored in the same `assets` partition as the
-coastline. The format, the partition layout and why it is flash rather than a
+Up to 24 glyphs, 8 KB in all (sixteen at 32 px, seven at 48), stored in the same
+`assets` partition as the coastline. The format, the partition layout and why it is flash rather than a
 fetch are in [docs/landmarks.md](docs/landmarks.md).
 
 ## Data providers

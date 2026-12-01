@@ -401,16 +401,24 @@ extern "C" void app_main(void) {
       }
     }
 
-    // On this board the RGB panel and SmartConfig compete for the same memory
+    // On the 4" board the RGB panel and SmartConfig compete for the same memory
     // bandwidth, and when the app's closing packet is missed the sniffer keeps
     // running: the join then fails ("no AP found") and the panel stays black. Once
     // credentials exist, end provisioning and join, once.
+    //
+    // The 7" boards provision over the access point, which is the same flag that
+    // tells WiFiManager not to start SmartConfig at all, so stopping it there only
+    // logged "smartconfig never started" on every boot.
     static bool provisioningDone = false;
     if (!provisioningDone && net != ui::Net::Online) {
       wifi_config_t sta = {};
       if (esp_wifi_get_config(WIFI_IF_STA, &sta) == ESP_OK && sta.sta.ssid[0] != '\0') {
-        ESP_LOGW(TAG, "credentials present: ending SmartConfig and joining");
-        esp_smartconfig_stop();
+        if constexpr (board::kWifiPortal) {
+          ESP_LOGW(TAG, "credentials present: joining");
+        } else {
+          ESP_LOGW(TAG, "credentials present: ending SmartConfig and joining");
+          esp_smartconfig_stop();
+        }
         esp_wifi_connect();
         provisioningDone = true;
       }

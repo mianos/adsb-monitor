@@ -500,6 +500,10 @@ fetch('/coast.bin',{cache:'no-store'}).then(r=>r.ok?r.arrayBuffer():null).then(b
   drawMap();
 }).catch(()=>{L.coast=null;});
 
+// The landmark rows live inside this form; Enter in one of them should not save
+// the settings.
+f.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target&&e.target.closest&&e.target.closest('#llist'))e.preventDefault();});
+
 f.addEventListener('submit',async e=>{
  e.preventDefault();
  let t;try{t=JSON.parse(pt.value);}catch(err){st.textContent='Providers JSON: '+err.message;return;}

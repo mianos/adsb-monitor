@@ -68,25 +68,32 @@ Touch:
 
 ## First start
 
-1. Power the board from its USB-C port.
-2. The screen says to set up Wi-Fi with the ESP-Touch app.
-3. Use the ESP-Touch app on your phone (version 2) to send your Wi-Fi name and password.
-4. The monitor joins Wi-Fi, sets the clock and starts fetching aircraft.
+The card that ships in the box is [docs/quickstart.md](docs/quickstart.md), printed
+as [docs/quickstart.pdf](docs/quickstart.pdf); it is written for whoever receives
+the monitor, not for the person who built it.
 
-To set up Wi-Fi again, unplug the board, plug it back in, then hold the **BOOT**
-button for 3 seconds within the first minute.
+**4" panel (ESP32-S3).** Power it from USB-C. The screen asks for Wi-Fi; send it with
+the ESP-Touch app on your phone (version 2). To set it up again, hold **BOOT** for
+three seconds within the first minute of a boot.
 
-The 7" board has neither a BOOT key nor ESP-Touch: its Wi-Fi lives on the ESP32-C6
-and reaches the P4 through esp_wifi_remote, which implements the station API but not
-SmartConfig. Its credentials are compiled in instead, from the environment, and land
-only in the gitignored `sdkconfig.p4`:
+**7" panel (ESP32-S3-Touch-LCD-7B).** Power it. With no network stored it comes up
+as the access point **adsb-setup**: join it from a phone and the setup page opens by
+itself (or go to `192.168.4.1`). To set it up again — a new router, or a monitor that
+has moved house — tap the gear, then **Reset Wi-Fi** twice. A stored network that is
+out of range keeps the board from offering the access point, so that reset is the
+first thing to do with a second-hand one.
+
+**7" P4 panel.** Its Wi-Fi lives on the ESP32-C6 and reaches the P4 through
+esp_wifi_remote, which implements the station API but not SmartConfig, so its
+credentials are compiled in instead, from the environment, and land only in the
+gitignored `sdkconfig.p4`:
 
 ```sh
 BOARD=p4 WIFI_SSID=myssid WIFI_PASS=mysecret ./build.sh flash
 ```
 
 They are seeded into the driver's own NVS on first boot, so changing them later means
-rebuilding with the new values. A setup access point is the next step.
+rebuilding with the new values.
 
 ## Settings page
 

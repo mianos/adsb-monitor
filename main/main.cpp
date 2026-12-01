@@ -486,14 +486,17 @@ extern "C" void app_main(void) {
     // improve, or 45 s of trying. Until then the panel says what the last
     // attempt was told, and the arc keeps turning.
     const bool giveUp = fails > 0 && (joinIsHopeless(reason) || tick - lastOnline > pdMS_TO_TICKS(45000));
+    // The 7" boards have no BOOT key and, while a stale network is stored, no
+    // setup access point either: the two-tap reset on the panel is the way back
+    // in, and it is reachable with the network down.
     const char* retryHint =
-        board::kHasBootKey ? "Hold BOOT for 3 s to set it up again." : "Use the web page, Forget Wi-Fi.";
+        board::kHasBootKey ? "Hold BOOT for 3 s to set it up again." : "Tap the gear, then Reset Wi-Fi.";
 
     if (net == ui::Net::Unprovisioned) {
       ui::setNet(net, board::kWifiPortal ? "Wi-Fi setup: join \"adsb-setup\"" : "Set up Wi-Fi with the ESP-Touch app (v2)");
     } else if (net == ui::Net::Connecting && portal) {
-      // The portal opened either because there were no credentials or because the
-      // stored network stopped answering; the same instruction covers both.
+      // The portal only comes up with no network stored; the instruction is the
+      // same whether the board is new or has just been reset.
       ui::setNet(net, "Wi-Fi setup: join \"adsb-setup\"");
     } else if (net == ui::Net::Connecting && giveUp) {
       ui::setNet(net, "Can't join Wi-Fi: " + joinReasonText(reason) + "\n" + retryHint);

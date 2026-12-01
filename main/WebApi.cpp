@@ -77,6 +77,20 @@ void restartSoon() {
 
 }  // namespace
 
+std::string settingsHostUrl() {
+  const std::string name = currentHostname();
+  return name.empty() ? std::string() : "http://" + name + ".local";
+}
+
+std::string settingsIpText() {
+  esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  esp_netif_ip_info_t info = {};
+  char text[16] = {};
+  if (sta == nullptr || esp_netif_get_ip_info(sta, &info) != ESP_OK || info.ip.addr == 0) return {};
+  if (esp_ip4addr_ntoa(&info.ip, text, sizeof text) == nullptr) return {};
+  return "http://" + std::string(text);
+}
+
 esp_err_t WebApi::start() {
   esp_err_t r = WebServer::start();
   if (r != ESP_OK) return r;
@@ -304,6 +318,8 @@ esp_err_t WebApi::config_get_handler(httpd_req_t* req) {
            coast::homeLat, coast::homeLon);
   resp.AddItem("map", map);
   resp.AddItem("hostname", currentHostname());
+  const std::string url = settingsHostUrl().empty() ? settingsIpText() : settingsHostUrl();
+  if (!url.empty()) resp.AddItem("url", url);
   return send_json(req, resp);
 }
 

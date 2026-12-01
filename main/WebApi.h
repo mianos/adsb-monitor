@@ -11,6 +11,12 @@
 //   GET/POST /glyphs.bin  the landmark set the page edits; POST replaces it
 //   GET  /coast.bin  the coastline blob, for the landmark editor's map
 //   POST /reboot     plain restart (mianesp's /reset also clears Wi-Fi)
+// Where the settings page answers once the station has a lease: "http://<name>.local"
+// (empty when there is no hostname) and the IPv4 address (empty before DHCP).
+// main.cpp puts them on the panel; /config hands them to scripts.
+std::string settingsHostUrl();
+std::string settingsIpText();
+
 class WebApi : public WifiWebServer {
  public:
   WebApi(WifiWebContext* ctx, Settings& settings) : WifiWebServer(ctx), settings_(settings) {}

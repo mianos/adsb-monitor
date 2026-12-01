@@ -48,5 +48,8 @@ void setNet(Net net, const std::string& message);
 void setBusy(bool busy);
 // The landmark set changed (a POST from the page): rebuild the scope background.
 void refreshGlyphs();
+// Where the settings page answers, once the station has a lease. Empty until
+// then; the gear menu shows it, so it can be found from the screen itself.
+void setAddress(const std::string& host, const std::string& ip);
 
 }  // namespace ui

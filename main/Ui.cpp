@@ -167,6 +167,10 @@ struct State {
   float spin = 0;         // the busy arc's start angle, degrees
   std::string message;
   std::string error;
+  // Where the settings page answers, once there is a lease: the mDNS name and the
+  // address. Kept in the gear menu, and shown over the scope for a moment after
+  // the board joins somewhere new.
+  std::string host, ip;
   int lastMinute = -1;
 } s;
 
@@ -182,6 +186,7 @@ Ground s_inGround = Ground::Group;
 bool s_inCoast = true;
 bool s_inSweep = true;
 bool s_inMetric = false;
+std::string s_inHost, s_inIp;
 uint32_t s_inGlyphGen = 0;  // glyphs::generation() at the last change
 uint32_t s_glyphGen = 0;    // what the background was last built for
 void (*s_unitsChosen)(bool) = nullptr;
@@ -1862,7 +1867,7 @@ void updateClock() {
 }
 
 void tick(lv_timer_t*) {
-  bool homeDirty, groundChanged, sweep, metric, coast, busy;
+  bool homeDirty, groundChanged, sweep, metric, coast, busy, addressChanged;
   uint32_t glyphGen;
   {
     std::lock_guard<std::mutex> g(s_inMutex);
@@ -1885,6 +1890,11 @@ void tick(lv_timer_t*) {
     }
     busy = s_inBusy;
     glyphGen = s_inGlyphGen;
+    addressChanged = s_inHost != s.host || s_inIp != s.ip;
+    if (addressChanged) {
+      s.host = s_inHost;
+      s.ip = s_inIp;
+    }
     groundChanged = s.ground != s_inGround;
     s.ground = s_inGround;
     coast = s_inCoast;
@@ -1939,6 +1949,10 @@ void tick(lv_timer_t*) {
     updateTrails();
     rebuildList();
     if (!s.selected.empty()) refreshDetail();
+  }
+  if (addressChanged && s_webHost != nullptr) {
+    lv_label_set_text(s_webHost, s.host.empty() ? "not on a network yet" : s.host.c_str());
+    lv_label_set_text(s_webIp, s.host.empty() ? "" : s.ip.c_str());
   }
   if (glyphGen != s_glyphGen) {
     s_glyphGen = glyphGen;
@@ -2143,6 +2157,27 @@ void init(double homeLat, double homeLon, int radiusNm) {
     s_resetBtn = button(s_config, "Reset Wi-Fi", &lv_font_montserrat_14, 0, kInnerW - 8, onResetClicked, 0);
     lv_obj_align(s_resetBtn, LV_ALIGN_BOTTOM_LEFT, 0, -(kButtonH + 6));
     lv_obj_set_style_bg_color(s_resetBtn, kRing, LV_STATE_CHECKED);
+
+    // Where to find this page again. Somebody setting the monitor up at a
+    // friend's house has the address once, on the screen, and then in the menu.
+    const int kWebY = kButtonH + 6 + kButtonH + 14;  // the reset button and a gap
+    lv_obj_t* webTitle = lv_label_create(s_config);
+    lv_obj_set_style_text_font(webTitle, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(webTitle, kDim, 0);
+    lv_label_set_text(webTitle, "Web page");
+    lv_obj_align(webTitle, LV_ALIGN_BOTTOM_LEFT, 0, -(kWebY + 30));
+
+    s_webHost = lv_label_create(s_config);
+    lv_obj_set_style_text_font(s_webHost, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(s_webHost, kRingText, 0);
+    lv_label_set_text(s_webHost, "not on a network yet");
+    lv_obj_align(s_webHost, LV_ALIGN_BOTTOM_LEFT, 0, -(kWebY + 15));
+
+    s_webIp = lv_label_create(s_config);
+    lv_obj_set_style_text_font(s_webIp, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(s_webIp, kRingText, 0);
+    lv_label_set_text(s_webIp, "");
+    lv_obj_align(s_webIp, LV_ALIGN_BOTTOM_LEFT, 0, -kWebY);
   }
 
   lv_obj_t* controls = plainBox(panel);
@@ -2258,6 +2293,12 @@ void setNet(Net net, const std::string& message) {
 void setBusy(bool busy) {
   std::lock_guard<std::mutex> g(s_inMutex);
   s_inBusy = busy;
+}
+
+void setAddress(const std::string& host, const std::string& ip) {
+  std::lock_guard<std::mutex> g(s_inMutex);
+  s_inHost = host;
+  s_inIp = ip;
 }
 
 void refreshGlyphs() {

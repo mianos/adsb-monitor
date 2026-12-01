@@ -368,6 +368,12 @@ extern "C" void app_main(void) {
     // the HTTP server never started, while the console showed the address being
     // assigned. A poll cannot miss it.
     static bool s_hadIp = false;
+    // Once per boot: the address of the settings page, shown for a few seconds
+    // after the board joins. Somebody setting it up elsewhere should not have to
+    // find the router's client list to reach the page.
+    static bool s_urlShown = false;
+    static std::string s_url;
+    static TickType_t s_urlUntil = 0;
     esp_netif_t* staNetif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     esp_netif_ip_info_t ipInfo = {};
     const bool haveIp = staNetif != nullptr &&
@@ -378,6 +384,16 @@ extern "C" void app_main(void) {
       if (haveIp) {
         s_joinFails = 0;
         s_joinReason = 0;
+        const std::string host = settingsHostUrl();
+        const std::string ip = settingsIpText();
+        ui::setAddress(host, ip);
+        if (!s_urlShown) {
+          s_urlShown = true;
+          s_url = host.empty() ? ip : host;
+          s_urlUntil = tick + pdMS_TO_TICKS(12000);
+        }
+      } else {
+        ui::setAddress("", "");
       }
     }
 
@@ -505,6 +521,8 @@ extern "C" void app_main(void) {
       ui::setNet(net, "Joining Wi-Fi...\n" + joinReasonText(reason));
     } else if (net == ui::Net::Connecting) {
       ui::setNet(net, "Joining Wi-Fi...");
+    } else if (!s_url.empty() && static_cast<int32_t>(s_urlUntil - tick) > 0) {
+      ui::setNet(net, "Wi-Fi connected\n" + s_url);
     } else {
       ui::setNet(net, "");
     }

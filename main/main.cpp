@@ -298,7 +298,15 @@ extern "C" void app_main(void) {
   // panel's settings view, because these boards have no BOOT key to hold.
   ui::onResetChosen([] {
     ESP_LOGW(TAG, "Wi-Fi reset from the panel");
-    wifi.clear();  // erases the stored network, prepares the display, restarts
+    // This runs on the UI task, which is also the task that draws, so the restart
+    // goes to its own: the message has to reach the glass before the display is
+    // prepared for the reset, otherwise the screen simply dies under the finger.
+    ui::setNet(ui::Net::Unprovisioned, "Wi-Fi cleared.\nRestarting...");
+    xTaskCreate([](void*) {
+      vTaskDelay(pdMS_TO_TICKS(900));
+      wifi.clear();  // erases the stored network, prepares the display, restarts
+      vTaskDelete(nullptr);
+    }, "wifi_reset", 4096, nullptr, 5, nullptr);
   });
 #if CONFIG_ADSB_BOARD_WAVESHARE_P4_7B
   // A board that came from other firmware may still say it is provisioned, in

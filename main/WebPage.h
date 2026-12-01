@@ -25,6 +25,16 @@ button{padding:.6rem 1.4rem;font-size:1rem;border:0;border-radius:4px;background
 textarea{font:.8rem/1.4 ui-monospace,Menlo,monospace;min-height:12rem}
 table{width:100%;border-collapse:collapse;font-size:.85rem;background:#fff}
 td,th{text-align:left;padding:.25rem .4rem;border-bottom:1px solid #eee}
+#lmap{display:block;width:100%;max-width:420px;margin:.6rem auto 0;border-radius:50%;background:#050d08;touch-action:none;cursor:crosshair}
+#llist{list-style:none;margin:.5rem 0 0;padding:0}
+#llist li{display:flex;gap:.45rem;align-items:center;padding:.35rem 0;border-bottom:1px solid #eee}
+#llist canvas{width:36px;height:36px;flex:none;border-radius:4px;background:#0b1a10;cursor:pointer}
+#llist li.sel canvas{outline:2px solid #2563eb;outline-offset:1px}
+#llist .meta{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center;flex:1}
+#llist .meta input[type=text]{width:7.5rem;margin:0}
+#llist .meta input.num{width:5.2rem;font-size:.8rem}
+#llist .meta input[type=color]{width:2.1rem;height:2.1rem;padding:0;border:1px solid #ccc;border-radius:4px;background:none}
+#llist .del{padding:.25rem .5rem;font-size:.9rem;background:#b91c1c;flex:none}
 </style></head><body>
 <h1>ADS-B monitor</h1>
 <div id="info">&nbsp;</div>
@@ -48,6 +58,17 @@ td,th{text-align:left;padding:.25rem .4rem;border-bottom:1px solid #eee}
 <small>With the sweep on, each aircraft moves when the beam passes it.</small></label>
 <label>Coastline<select name="coast"><option value="1">On</option><option value="0">Off</option></select>
 <small>Drawn from data cut for the location and range above. Moving either needs <code>tools/coastgen.py</code> and a rebuild.</small></label>
+</fieldset>
+<fieldset><legend>Landmarks</legend>
+<canvas id="lmap" width="420" height="420"></canvas>
+<p id="lmapnote" style="margin:.5rem 0 .2rem;font-size:.85rem;color:#666">Click the map to place the selected landmark; drag one to move it.</p>
+<label>Colour for new landmarks <input id="lcolour" type="color" value="#f2b134" style="width:3rem;padding:0;height:2.1rem"></label>
+<label>Add from an SVG or PNG
+<input id="lfile" type="file" accept=".svg,image/svg+xml,.png,image/png" multiple>
+<small>One landmark per file. The ink is cropped and scaled; black on transparent works best, and so does a white glyph on a transparent background.</small></label>
+<ul id="llist"></ul>
+<p><button type="button" id="lsave">Save landmarks</button><span id="lst"></span></p>
+<small>Stored on the monitor and drawn at every boot, before Wi-Fi is up. The set shares 8 KB of flash with nothing else, which is about a dozen glyphs at this size.</small>
 </fieldset>
 <fieldset><legend>Data source</legend>
 <label>Provider<select name="provider"></select></label>
@@ -82,7 +103,7 @@ function options(want){const t=table();if(!t)return;const keep=want??pv.value;pv
 pt.addEventListener('input',()=>options());
 function fill(c){for(const[k,v]of Object.entries(c)){if(k==='provider'||!f.elements[k])continue;
  if(k==='providers'){let t=v;try{t=JSON.stringify(JSON.parse(v),null,1);}catch(e){}pt.value=t;}else f.elements[k].value=v;}
- options(c.provider);showB();}
+ options(c.provider);showB();lcfg(c);}
 const bs=f.elements.brightness,bl=document.getElementById('bl');
 let bt=0;
 function showB(){bl.textContent=bs.value;}
@@ -104,6 +125,349 @@ function loadAircraft(){fetch('/aircraft').then(r=>r.json()).then(d=>{
   for(const v of[a.flight||a.hex,a.type,a.alt_ft??'',a.dist_nm,a.bearing]){const td=document.createElement('td');td.textContent=v;tr.appendChild(td);}
   tb.appendChild(tr);}}).catch(()=>{});}
 loadAircraft();setInterval(loadAircraft,10000);
+
+/* ---------- landmarks ---------- */
+const lmap=document.getElementById('lmap'),lctx=lmap.getContext('2d');
+const llist=document.getElementById('llist'),lstEl=document.getElementById('lst');
+const LW=lmap.width,LH=lmap.height,LCX=LW/2,LCY=LH/2,LR=Math.round(LW/2-14);
+const L={glyphs:[],sel:-1,home:null,range:25,coast:null};
+const NM_PER_DEG_LAT=60;
+
+const LCRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1);t[n]=c>>>0;}return t;})();
+function lcrc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=LCRC[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+
+function hex565(h){const n=parseInt(h.slice(1),16);return (((n>>16)&255)>>3)<<11|(((n>>8)&255)>>2)<<5|((n&255)>>3);}
+function rgb565(n){return [Math.round(((n>>11)&31)*255/31),Math.round(((n>>5)&63)*255/63),Math.round((n&31)*255/31)];}
+function hex565s(n){const c=rgb565(n);return '#'+c.map(v=>v.toString(16).padStart(2,'0')).join('');}
+
+function lpack(){
+  const n=L.glyphs.length,rec=32,hdr=24;
+  let total=hdr+n*rec;
+  for(const g of L.glyphs)total+=Math.ceil(g.w/2)*g.h;
+  const b=new Uint8Array(total),dv=new DataView(b.buffer);
+  dv.setUint32(0,0x31594C47,true);dv.setUint16(4,1,true);dv.setUint16(6,24,true);
+  dv.setUint16(16,n,true);
+  let p=hdr+n*rec;
+  L.glyphs.forEach((g,i)=>{
+    const r=hdr+i*rec;
+    dv.setInt32(r,Math.round(g.lat*1e7),true);
+    dv.setInt32(r+4,Math.round(g.lon*1e7),true);
+    dv.setUint16(r+8,g.rgb565,true);
+    b[r+10]=g.w;b[r+11]=g.h;
+    dv.setUint32(r+12,p-hdr,true);
+    const nm=new TextEncoder().encode(g.name.slice(0,16));
+    b.set(nm,r+16);
+    const stride=Math.ceil(g.w/2);
+    for(let y=0;y<g.h;y++)for(let x=0;x<g.w;x+=2){
+      const hi=g.mask[y*g.w+x]||0,lo=(x+1<g.w?(g.mask[y*g.w+x+1]||0):0);
+      b[p+y*stride+(x>>1)]=(hi<<4)|lo;
+    }
+    p+=stride*g.h;
+  });
+  dv.setUint32(8,total-hdr,true);
+  dv.setUint32(12,lcrc32(b.subarray(hdr)),true);
+  return b;
+}
+
+function lunpack(b){
+  const dv=new DataView(b.buffer,b.byteOffset,b.byteLength);
+  if(b.length<24||dv.getUint32(0,true)!==0x31594C47||dv.getUint16(4,true)!==1||dv.getUint16(6,true)!==24)
+    throw new Error('not a landmark set');
+  if(dv.getUint32(8,true)+24!==b.length)throw new Error('length mismatch');
+  const n=dv.getUint16(16,true);
+  if(n>24||24+n*32>b.length)throw new Error('record table overruns the blob');
+  const out=[];
+  for(let i=0;i<n;i++){
+    const r=24+i*32,w=b[r+10],h=b[r+11],off=dv.getUint32(r+12,true);
+    const stride=Math.ceil(w/2);
+    if(w<1||w>64||h<1||h>64||24+off+stride*h>b.length)throw new Error('mask overruns the blob');
+    const mask=new Uint8Array(w*h);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const byte=b[24+off+y*stride+(x>>1)];
+      mask[y*w+x]=(x&1)?(byte&15):(byte>>4);
+    }
+    let name='';for(let c=0;c<16;c++){const ch=b[r+16+c];if(!ch)break;name+=String.fromCharCode(ch);}
+    out.push({lat:dv.getInt32(r,true)/1e7,lon:dv.getInt32(r+4,true)/1e7,
+              rgb565:dv.getUint16(r+8,true),w:w,h:h,mask:mask,name:name});
+  }
+  return out;
+}
+
+/* Great-circle range and bearing, the same numbers the scope projects. */
+function lrange(lat1,lon1,lat2,lon2){
+  const R=3440.065,d=Math.PI/180;
+  const p1=lat1*d,p2=lat2*d,dp=p2-p1,dl=(lon2-lon1)*d;
+  const a=Math.sin(dp/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2;
+  const dist=2*R*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+  const br=Math.atan2(Math.sin(dl)*Math.cos(p2),Math.cos(p1)*Math.sin(p2)-Math.sin(p1)*Math.cos(p2)*Math.cos(dl));
+  return {d:dist,b:(br/d+360)%360};
+}
+function lproj(lat,lon){
+  const rb=lrange(L.home.lat,L.home.lon,lat,lon);
+  const e=rb.d*Math.sin(rb.b*Math.PI/180),n=rb.d*Math.cos(rb.b*Math.PI/180);
+  return {x:LCX+e/L.range*LR,y:LCY-n/L.range*LR,d:rb.d};
+}
+function lunproj(x,y){
+  const e=(x-LCX)*L.range/LR,n=-(y-LCY)*L.range/LR;
+  const d=Math.hypot(e,n),br=Math.atan2(e,n),D=d/3440.065;
+  const f1=L.home.lat*Math.PI/180,l1=L.home.lon*Math.PI/180;
+  const f2=Math.asin(Math.sin(f1)*Math.cos(D)+Math.cos(f1)*Math.sin(D)*Math.cos(br));
+  const l2=l1+Math.atan2(Math.sin(br)*Math.sin(D)*Math.cos(f1),Math.cos(D)-Math.sin(f1)*Math.sin(f2));
+  const lon=((l2*180/Math.PI+540)%360)-180;
+  return {lat:f2*180/Math.PI,lon:lon};
+}
+
+/* The mask at the size the panel draws it, in this glyph's colour. */
+function glyphCanvas(g,px){
+  const c=document.createElement('canvas');c.width=g.w;c.height=g.h;
+  const x=c.getContext('2d'),img=x.createImageData(g.w,g.h),rgb=rgb565(g.rgb565);
+  for(let i=0;i<g.w*g.h;i++){
+    img.data[4*i]=rgb[0];img.data[4*i+1]=rgb[1];img.data[4*i+2]=rgb[2];
+    img.data[4*i+3]=g.mask[i]*17;
+  }
+  x.putImageData(img,0,0);
+  if(Math.abs(px-g.w)<=1&&Math.abs(px-g.h)<=1)return c;
+  const s=document.createElement('canvas');s.width=px;s.height=px;
+  const sx=s.getContext('2d');sx.imageSmoothingEnabled=true;
+  const k=Math.min(px/g.w,px/g.h);
+  sx.drawImage(c,(px-g.w*k)/2,(px-g.h*k)/2,g.w*k,g.h*k);
+  return s;
+}
+
+/* Ink from an uploaded image: alpha when the file is transparent, otherwise
+   darkness, so a black glyph on white and a white glyph on transparent both
+   come out as a mask. */
+function maskFromImage(img){
+  const S=96,c=document.createElement('canvas');c.width=S;c.height=S;
+  const x=c.getContext('2d');
+  const iw=img.naturalWidth||img.width||S,ih=img.naturalHeight||img.height||S;
+  const k=Math.min(S/iw,S/ih),dw=Math.max(1,Math.round(iw*k)),dh=Math.max(1,Math.round(ih*k));
+  x.drawImage(img,Math.round((S-dw)/2),Math.round((S-dh)/2),dw,dh);
+  const d=x.getImageData(0,0,S,S).data;
+  let transparent=false;
+  for(let i=3;i<d.length;i+=4)if(d[i]<250){transparent=true;break;}
+  const ink=new Float32Array(S*S);
+  let bx0=S,bx1=-1,by0=S,by1=-1;
+  for(let y=0;y<S;y++)for(let xx=0;xx<S;xx++){
+    const i=y*S+xx,a=d[4*i+3]/255;
+    const lum=(0.2126*d[4*i]+0.7152*d[4*i+1]+0.0722*d[4*i+2])/255;
+    const v=transparent?a:a*(1-lum);
+    ink[i]=v;
+    if(v>0.04){if(xx<bx0)bx0=xx;if(xx>bx1)bx1=xx;if(y<by0)by0=y;if(y>by1)by1=y;}
+  }
+  if(bx1<bx0||by1<by0)return null;
+  const bw=bx1-bx0+1,bh=by1-by0+1;
+  const scale=Math.min(48,96)/Math.max(bw,bh);
+  const w=Math.max(1,Math.round(bw*scale)),h=Math.max(1,Math.round(bh*scale));
+  const mask=new Uint8Array(w*h);
+  for(let y=0;y<h;y++){
+    const sy0=by0+Math.floor(y*bh/h),sy1=by0+Math.max(1,Math.floor((y+1)*bh/h));
+    for(let xx=0;xx<w;xx++){
+      const sx0=bx0+Math.floor(xx*bw/w),sx1=bx0+Math.max(1,Math.floor((xx+1)*bw/w));
+      let sum=0,n=0;
+      for(let sy=sy0;sy<sy1;sy++)for(let sx=sx0;sx<sx1;sx++){sum+=ink[sy*S+sx];n++;}
+      mask[y*w+xx]=Math.max(0,Math.min(15,Math.round(n?sum/n*15:0)));
+    }
+  }
+  return {w:w,h:h,mask:mask};
+}
+
+// What the panel draws a landmark at, mapped into this preview: it scales the
+// mask to 32 px on a 600 px scope, so the preview shows the same footprint.
+function panelGlyphPx(){
+  const scope=L.coast?L.coast.scope:600,radius=L.coast?L.coast.radius:290;
+  return Math.max(10,Math.round(scope*32/600*LR/radius));
+}
+
+function drawMap(){
+  lctx.clearRect(0,0,LW,LH);
+  lctx.fillStyle='#050d08';
+  lctx.beginPath();lctx.arc(LCX,LCY,LR,0,Math.PI*2);lctx.fill();
+  if(!L.home)return;
+  lctx.strokeStyle='#1f4d2b';lctx.lineWidth=1;
+  for(let i=1;i<=3;i++){lctx.beginPath();lctx.arc(LCX,LCY,LR*i/3,0,Math.PI*2);lctx.stroke();}
+  lctx.beginPath();lctx.moveTo(LCX-LR,LCY);lctx.lineTo(LCX+LR,LCY);
+  lctx.moveTo(LCX,LCY-LR);lctx.lineTo(LCX,LCY+LR);lctx.stroke();
+  lctx.fillStyle='#7fa8c7';lctx.font='12px system-ui';lctx.textAlign='left';
+  lctx.fillText('N',LCX+4,LCY-LR+12);
+  if(L.coast)drawCoast();
+  lctx.fillStyle='#dfe9e3';lctx.beginPath();lctx.arc(LCX,LCY,3,0,Math.PI*2);lctx.fill();
+  L.glyphs.forEach((g,i)=>{
+    const p=lproj(g.lat,g.lon);
+    if(p.d>L.range*1.1)return;
+    const px=panelGlyphPx();
+    const c=glyphCanvas(g,px);
+    lctx.globalAlpha=0.95;
+    lctx.drawImage(c,Math.round(p.x-px/2),Math.round(p.y-px/2));
+    lctx.globalAlpha=1;
+    if(i===L.sel){
+      lctx.strokeStyle='#2563eb';lctx.lineWidth=1.5;
+      lctx.beginPath();lctx.arc(p.x,p.y,px/2+3,0,Math.PI*2);lctx.stroke();
+    }
+  });
+}
+
+function parseCoast(b){
+  const dv=new DataView(b.buffer,b.byteOffset,b.byteLength);
+  if(b.length<40||dv.getUint32(0,true)!==0x54534341||dv.getUint16(4,true)!==1||dv.getUint16(6,true)!==40)
+    return null;
+  const payload=dv.getUint32(8,true);
+  if(payload+40>b.length)return null;
+  const scope=dv.getUint16(24,true),radius=dv.getUint16(26,true);
+  const scales=b[28],nLines=dv.getUint16(32,true),nDelta=dv.getUint16(34,true);
+  if(scales<1||scales>8||nLines>20000)return null;
+  const need=4*scales+2*(scales+1)+2*nLines+2*nLines+nLines+(nLines&1)+2*(nLines+1)+nDelta;
+  if(40+need>b.length)return null;
+  let p=40;
+  const ranges=[];
+  for(let i=0;i<scales;i++){ranges.push(dv.getFloat32(p,true));p+=4;}
+  const start=[];for(let i=0;i<=scales;i++){start.push(dv.getUint16(p,true));p+=2;}
+  const lx=new Int16Array(nLines),ly=new Int16Array(nLines);
+  for(let i=0;i<nLines;i++){lx[i]=dv.getInt16(p,true);p+=2;}
+  for(let i=0;i<nLines;i++){ly[i]=dv.getInt16(p,true);p+=2;}
+  const land=new Int8Array(nLines);
+  for(let i=0;i<nLines;i++){land[i]=dv.getInt8(p);p+=1;}
+  if(nLines&1)p+=1;
+  const ld=new Uint16Array(nLines+1);
+  for(let i=0;i<=nLines;i++){ld[i]=dv.getUint16(p,true);p+=2;}
+  const dl=new Int8Array(b.buffer,b.byteOffset+p,Math.min(nDelta,b.length-p));
+  return {scope:scope,radius:radius,lat:dv.getInt32(16,true)/1e7,lon:dv.getInt32(20,true)/1e7,
+          ranges:ranges,start:start,lx:lx,ly:ly,land:land,ld:ld,dl:dl};
+}
+
+function drawCoast(){
+  const c=L.coast;
+  if(Math.abs(c.lat-L.home.lat)>0.001||Math.abs(c.lon-L.home.lon)>0.001)return;
+  let best=0;
+  for(let i=1;i<c.ranges.length;i++)if(Math.abs(c.ranges[i]-L.range)<Math.abs(c.ranges[best]-L.range))best=i;
+  const k=LR/c.radius;
+  lctx.strokeStyle='rgba(60,120,86,0.85)';lctx.lineWidth=1;
+  lctx.beginPath();
+  for(let i=c.start[best];i<c.start[best+1]&&i<c.lx.length;i++){
+    let x=c.lx[i],y=c.ly[i];
+    lctx.moveTo(LCX+x*k,LCY+y*k);
+    let guard=0;
+    for(let d=c.ld[i];d<c.ld[i+1]&&d+1<c.dl.length&&guard<4096;d+=2,guard++){
+      x+=c.dl[d];y+=c.dl[d+1];
+      lctx.lineTo(LCX+x*k,LCY+y*k);
+    }
+  }
+  lctx.stroke();
+}
+
+function renderList(){
+  llist.replaceChildren();
+  L.glyphs.forEach((g,i)=>{
+    const li=document.createElement('li');
+    const th=glyphCanvas(g,36);th.title='Select';
+    th.addEventListener('click',()=>{L.sel=i;renderList();drawMap();});
+    const meta=document.createElement('div');meta.className='meta';
+    const name=document.createElement('input');name.type='text';name.maxLength=16;name.value=g.name;name.title='Name';
+    name.addEventListener('input',()=>{g.name=name.value.slice(0,16);});
+    const col=document.createElement('input');col.type='color';col.value=hex565s(g.rgb565);col.title='Colour';
+    col.addEventListener('input',()=>{g.rgb565=hex565(col.value);drawMap();});
+    const lat=document.createElement('input');lat.type='text';lat.className='num';lat.value=g.lat.toFixed(5);lat.title='Latitude';
+    lat.addEventListener('change',()=>{const v=Number(lat.value);if(Number.isFinite(v)&&Math.abs(v)<=90){g.lat=v;drawMap();}else lat.value=g.lat.toFixed(5);});
+    const lon=document.createElement('input');lon.type='text';lon.className='num';lon.value=g.lon.toFixed(5);lon.title='Longitude';
+    lon.addEventListener('change',()=>{const v=Number(lon.value);if(Number.isFinite(v)&&Math.abs(v)<=180){g.lon=v;drawMap();}else lon.value=g.lon.toFixed(5);});
+    const del=document.createElement('button');del.type='button';del.className='del';del.textContent='Remove';
+    del.addEventListener('click',()=>{L.glyphs.splice(i,1);if(L.sel>=L.glyphs.length)L.sel=L.glyphs.length-1;renderList();drawMap();});
+    meta.append(name,col,lat,lon);
+    li.append(th,meta,del);
+    if(i===L.sel)li.classList.add('sel');
+    llist.appendChild(li);
+  });
+}
+
+let lDrag=-1;
+function lPoint(e){
+  const r=lmap.getBoundingClientRect();
+  return {x:(e.clientX-r.left)*LW/r.width,y:(e.clientY-r.top)*LH/r.height};
+}
+lmap.addEventListener('pointerdown',e=>{
+  if(!L.home)return;
+  const p=lPoint(e);
+  let best=-1,bd=15*15;
+  L.glyphs.forEach((g,i)=>{const q=lproj(g.lat,g.lon);const d=(q.x-p.x)**2+(q.y-p.y)**2;if(d<bd){bd=d;best=i;}});
+  if(best<0){
+    if(L.sel<0){lstEl.textContent='Add a landmark first.';return;}
+    best=L.sel;
+    const ll=lunproj(p.x,p.y);
+    L.glyphs[best].lat=ll.lat;L.glyphs[best].lon=ll.lon;
+  }
+  L.sel=best;lDrag=best;lmap.setPointerCapture(e.pointerId);
+  renderList();drawMap();
+});
+lmap.addEventListener('pointermove',e=>{
+  if(lDrag<0)return;
+  const p=lPoint(e),ll=lunproj(p.x,p.y);
+  L.glyphs[lDrag].lat=ll.lat;L.glyphs[lDrag].lon=ll.lon;
+  drawMap();
+});
+lmap.addEventListener('pointerup',()=>{if(lDrag>=0){lDrag=-1;renderList();}});
+lmap.addEventListener('pointercancel',()=>{lDrag=-1;});
+
+document.getElementById('lfile').addEventListener('change',e=>{
+  const files=[...e.target.files];
+  if(!files.length)return;
+  lstEl.textContent='';
+  files.forEach(file=>{
+    const img=new Image();
+    img.onload=()=>{
+      const m=maskFromImage(img);
+      URL.revokeObjectURL(img.src);
+      if(!m){lstEl.textContent='No ink found in '+file.name;return;}
+      if(L.glyphs.length>=24){lstEl.textContent='At most 24 landmarks.';return;}
+      const base=file.name.replace(/\.[^.]+$/,'').slice(0,16)||'landmark';
+      L.glyphs.push({name:base,lat:L.home.lat,lon:L.home.lon,
+                     rgb565:hex565(document.getElementById('lcolour').value),w:m.w,h:m.h,mask:m.mask});
+      L.sel=L.glyphs.length-1;
+      renderList();drawMap();
+    };
+    img.onerror=()=>{lstEl.textContent='Could not read '+file.name;};
+    img.src=URL.createObjectURL(file);
+  });
+  e.target.value='';
+});
+
+document.getElementById('lsave').addEventListener('click',async()=>{
+  if(!L.home){lstEl.textContent='The settings have not loaded yet.';return;}
+  try{
+    if(L.glyphs.length>24)throw new Error('at most 24 landmarks');
+    const b=lpack();
+    if(b.length>8180)throw new Error('the set is '+b.length+' bytes; the monitor holds 8180');
+    lstEl.textContent='Saving '+b.length+' bytes...';
+    const r=await fetch('/glyphs.bin',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:b});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(j.error||('HTTP '+r.status));
+    lstEl.textContent='Saved '+j.count+' landmark'+(j.count===1?'':'s')+', '+j.bytes+' bytes'+
+      (j.stored?'':' (RAM only: too big for the flash slot)');
+  }catch(err){lstEl.textContent='Failed: '+err.message;}
+});
+
+function lcfg(c){
+  const lat=Number(c.latitude),lon=Number(c.longitude),nm=Number(c.radius_nm);
+  if(Number.isFinite(lat)&&Number.isFinite(lon)){
+    L.home={lat:lat,lon:lon};
+    if(Number.isFinite(nm)&&nm>0)L.range=nm;
+  }
+  const note=document.getElementById('lmapnote');
+  if(note)note.textContent='Click the map to place the selected landmark; drag one to move it. The rings are '+
+    [1,2,3].map(i=>(L.range*i/3).toFixed(L.range<10?1:0)).join(', ')+' nm.';
+  drawMap();
+}
+
+fetch('/glyphs.bin',{cache:'no-store'}).then(r=>r.ok?r.arrayBuffer():null).then(b=>{
+  if(b){try{L.glyphs=lunpack(new Uint8Array(b));}catch(err){lstEl.textContent='Stored set unreadable: '+err.message;}}
+  L.sel=L.glyphs.length?0:-1;
+  renderList();drawMap();
+}).catch(()=>{});
+
+fetch('/coast.bin',{cache:'no-store'}).then(r=>r.ok?r.arrayBuffer():null).then(b=>{
+  L.coast=b?parseCoast(new Uint8Array(b)):null;
+  drawMap();
+}).catch(()=>{L.coast=null;});
+
 f.addEventListener('submit',async e=>{
  e.preventDefault();
  let t;try{t=JSON.parse(pt.value);}catch(err){st.textContent='Providers JSON: '+err.message;return;}

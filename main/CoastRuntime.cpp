@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "Assets.h"
 #include "CoastData.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
@@ -27,7 +28,7 @@ constexpr size_t kHeaderBytes = 40;
 constexpr size_t kBlobMax = 60 * 1024;
 
 constexpr uint32_t kSlotMagic = 0x31545343;  // "CST1"
-constexpr size_t kSlotSize = 0x10000;        // two slots in the 128 KB partition
+constexpr size_t kSlotSize = assets::kCoastSlot;
 constexpr const char* kPartition = "assets";
 
 struct SlotHead {
@@ -41,24 +42,10 @@ size_t s_blobLen = 0;
 bool s_fromFlash = false;
 bool s_fetched = false;
 
-uint32_t crc32(const uint8_t* p, size_t n) {
-  uint32_t c = 0xFFFFFFFFu;
-  for (size_t i = 0; i < n; ++i) {
-    c ^= p[i];
-    for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
-  }
-  return c ^ 0xFFFFFFFFu;
-}
-
 uint16_t rd16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
 uint32_t rd32(const uint8_t* p) {
   return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
          (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
-}
-
-const esp_partition_t* partition() {
-  return esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
-                                  static_cast<esp_partition_subtype_t>(0x40), kPartition);
 }
 
 // The body comes back through the event handler, the same way Feed.cpp takes the
@@ -109,7 +96,7 @@ bool point(const uint8_t* copy, size_t len) {
     ESP_LOGW(TAG, "length %u does not match the header", static_cast<unsigned>(len));
     return false;
   }
-  if (crc32(copy + kHeaderBytes, payload) != rd32(copy + 12)) {
+  if (assets::crc32(copy + kHeaderBytes, payload) != rd32(copy + 12)) {
     ESP_LOGW(TAG, "crc mismatch");
     return false;
   }
@@ -242,7 +229,7 @@ bool matches(double lat, double lon) {
 }
 
 bool restore() {
-  const esp_partition_t* part = partition();
+  const esp_partition_t* part = assets::partition();
   if (part == nullptr) {
     ESP_LOGI(TAG, "no %s partition; the compiled map is all there is", kPartition);
     return false;
@@ -290,7 +277,7 @@ bool restore() {
 
 bool persist(const uint8_t* blob, size_t len) {
   if (len < kHeaderBytes || len > kSlotSize - sizeof(SlotHead)) return false;
-  const esp_partition_t* part = partition();
+  const esp_partition_t* part = assets::partition();
   if (part == nullptr) return false;
 
   SlotHead heads[2] = {};
@@ -379,6 +366,103 @@ bool fetch(double lat, double lon, size_t* bytes) {
   const size_t got = sink.len;
   if (ok && bytes != nullptr) *bytes = got;
   return ok;
+}
+
+namespace {
+
+uint8_t* s_export = nullptr;
+size_t s_exportLen = 0;
+
+void put16(uint8_t* p, uint16_t v) {
+  p[0] = static_cast<uint8_t>(v);
+  p[1] = static_cast<uint8_t>(v >> 8);
+}
+
+void put32(uint8_t* p, uint32_t v) {
+  p[0] = static_cast<uint8_t>(v);
+  p[1] = static_cast<uint8_t>(v >> 8);
+  p[2] = static_cast<uint8_t>(v >> 16);
+  p[3] = static_cast<uint8_t>(v >> 24);
+}
+
+// The page draws the coastline under the landmarks, and the compiled map is not
+// a blob. It is the same seven tables in the same order, so write the blob the
+// generator would have written, once, and hand that over instead.
+bool exportCompiled(const uint8_t** out, size_t* len) {
+  if (s_export == nullptr) {
+    const int nLines = lines;
+    const int nDelta = lineDelta[nLines];
+    const size_t payload = 4 * kScales + 2 * (kScales + 1) + 2 * nLines + 2 * nLines + nLines +
+                           (nLines & 1) + 2 * (nLines + 1) + nDelta;
+    const size_t total = kHeaderBytes + payload;
+    uint8_t* b = psram(total);
+    if (b == nullptr) return false;
+    memset(b, 0, total);
+    put32(b, kMagic);
+    put16(b + 4, kFormat);
+    put16(b + 6, kHeaderBytes);
+    put32(b + 8, static_cast<uint32_t>(payload));
+    put32(b + 16, static_cast<uint32_t>(static_cast<int32_t>(std::lround(homeLat * 1e7))));
+    put32(b + 20, static_cast<uint32_t>(static_cast<int32_t>(std::lround(homeLon * 1e7))));
+    put16(b + 24, static_cast<uint16_t>(kScope));
+    put16(b + 26, static_cast<uint16_t>(kRadiusPx));
+    b[28] = static_cast<uint8_t>(kScales);
+    b[29] = static_cast<uint8_t>(lineSpacing);
+    b[30] = static_cast<uint8_t>(lineCount);
+    put16(b + 32, static_cast<uint16_t>(nLines));
+    put16(b + 34, static_cast<uint16_t>(nDelta));
+
+    uint8_t* p = b + kHeaderBytes;
+    for (int i = 0; i < kScales; ++i) {
+      const float v = kRangeNm[i];
+      memcpy(p, &v, sizeof v);
+      p += sizeof v;
+    }
+    for (int i = 0; i <= kScales; ++i) {
+      put16(p, scaleStart[i]);
+      p += 2;
+    }
+    for (int i = 0; i < nLines; ++i) {
+      put16(p, static_cast<uint16_t>(lineX[i]));
+      p += 2;
+    }
+    for (int i = 0; i < nLines; ++i) {
+      put16(p, static_cast<uint16_t>(lineY[i]));
+      p += 2;
+    }
+    for (int i = 0; i < nLines; ++i) *p++ = static_cast<uint8_t>(lineLand[i]);
+    if ((nLines & 1) != 0) *p++ = 0;  // the tables are 2-byte aligned
+    for (int i = 0; i <= nLines; ++i) {
+      put16(p, lineDelta[i]);
+      p += 2;
+    }
+    memcpy(p, delta, static_cast<size_t>(nDelta));
+    p += nDelta;
+    if (static_cast<size_t>(p - b) != total) {
+      ESP_LOGE(TAG, "exported map is %u bytes, the header says %u", static_cast<unsigned>(p - b),
+               static_cast<unsigned>(total));
+      heap_caps_free(b);
+      return false;
+    }
+    put32(b + 12, assets::crc32(b + kHeaderBytes, payload));
+    s_export = b;
+    s_exportLen = total;
+  }
+  *out = s_export;
+  *len = s_exportLen;
+  return true;
+}
+
+}  // namespace
+
+bool blob(const uint8_t** out, size_t* len) {
+  if (out == nullptr || len == nullptr) return false;
+  if (s_blob != nullptr) {
+    *out = s_blob;
+    *len = s_blobLen;
+    return true;
+  }
+  return exportCompiled(out, len);
 }
 
 }  // namespace coast

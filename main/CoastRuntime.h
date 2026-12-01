@@ -46,4 +46,8 @@ bool fetch(double lat, double lon, size_t* bytes);
 
 const char* source();  // "compiled", "flash" or "fetched"
 
+// The blob in use, or the compiled map written as one, for the settings page to
+// draw under the landmark editor. PSRAM, owned by this module.
+bool blob(const uint8_t** out, size_t* len);
+
 }  // namespace coast

@@ -8,6 +8,8 @@
 //   GET  /           settings page
 //   GET/POST /config settings as JSON (plus "hostname"); POST applies any subset
 //   GET  /aircraft   the aircraft currently shown, nearest first
+//   GET/POST /glyphs.bin  the landmark set the page edits; POST replaces it
+//   GET  /coast.bin  the coastline blob, for the landmark editor's map
 //   POST /reboot     plain restart (mianesp's /reset also clears Wi-Fi)
 class WebApi : public WifiWebServer {
  public:
@@ -25,6 +27,9 @@ class WebApi : public WifiWebServer {
   static esp_err_t config_get_handler(httpd_req_t* req);
   static esp_err_t config_post_handler(httpd_req_t* req);
   static esp_err_t aircraft_get_handler(httpd_req_t* req);
+  static esp_err_t glyphs_get_handler(httpd_req_t* req);
+  static esp_err_t glyphs_post_handler(httpd_req_t* req);
+  static esp_err_t coast_get_handler(httpd_req_t* req);
   static esp_err_t reboot_post_handler(httpd_req_t* req);
   static esp_err_t screenshot_get_handler(httpd_req_t* req);
   static esp_err_t brightness_post_handler(httpd_req_t* req);

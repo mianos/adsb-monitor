@@ -25,6 +25,7 @@
 #include "SmartConfigP4.h"
 #endif
 #include "Ui.h"
+#include "Glyphs.h"
 #include "WebApi.h"
 #include "cJSON.h"
 #include "driver/gpio.h"
@@ -241,6 +242,7 @@ extern "C" void app_main(void) {
 
   // A map stored by an earlier run is in place before anything is drawn.
   coast::restore();
+  glyphs::restore();
 
   display::init();
   display::setBrightness(settings.brightness);

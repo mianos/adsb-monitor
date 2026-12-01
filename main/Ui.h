@@ -46,5 +46,7 @@ void setNet(Net net, const std::string& message);
 // Wi-Fi, or a fetch that is in progress. Nothing else animates while it shows,
 // so it is the only thing moving on the screen.
 void setBusy(bool busy);
+// The landmark set changed (a POST from the page): rebuild the scope background.
+void refreshGlyphs();
 
 }  // namespace ui

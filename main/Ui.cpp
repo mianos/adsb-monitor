@@ -22,6 +22,7 @@
 #include "Display.h"
 #include "Feed.h"
 #include "Geo.h"
+#include "Glyphs.h"
 #include "Layout.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -181,6 +182,8 @@ Ground s_inGround = Ground::Group;
 bool s_inCoast = true;
 bool s_inSweep = true;
 bool s_inMetric = false;
+uint32_t s_inGlyphGen = 0;  // glyphs::generation() at the last change
+uint32_t s_glyphGen = 0;    // what the background was last built for
 void (*s_unitsChosen)(bool) = nullptr;
 void (*s_groundChosen)(Ground) = nullptr;
 void (*s_coastChosen)(bool) = nullptr;
@@ -948,6 +951,46 @@ bool coastApplies() {
   return dist < 0.1f && std::abs(coast::kRangeNm[rangeIndex(viewNm())] - viewNm()) < 0.5f;
 }
 
+// The landmarks, between the coast and the instrument: they are geography, so
+// they belong under the rings. Baked into the background image rather than
+// drawn per strip, because nothing about them moves between range changes.
+void drawGlyphs(lv_layer_t* layer, int cx, int cy) {
+  const int n = glyphs::count();
+  for (int i = 0; i < n; ++i) {
+    const glyphs::Glyph* g = glyphs::at(i);
+    if (g == nullptr || g->alpha == nullptr) continue;
+    float distNm = 0, bearing = 0;
+    geo::rangeBearing(s.homeLat, s.homeLon, g->lat, g->lon, distNm, bearing);
+    if (distNm > radarLimitNm()) continue;
+    float x = 0, y = 0;
+    toScope(distNm * std::sin(bearing * geo::kDeg), distNm * std::cos(bearing * geo::kDeg), x, y);
+    const int left = cx + static_cast<int>(std::lround(x)) - g->w / 2;
+    const int top = cy + static_cast<int>(std::lround(y)) - g->h / 2;
+    const lv_area_t pos = {left, top, left + g->w - 1, top + g->h - 1};
+    if (!inWindow(pos, cx, cy)) continue;  // the case hides the square's corners
+
+    // A8 is a mask: the draw code blends it in the one colour it is given.
+    lv_image_dsc_t src = {};
+    src.header.magic = LV_IMAGE_HEADER_MAGIC;
+    src.header.cf = LV_COLOR_FORMAT_A8;
+    src.header.w = static_cast<uint32_t>(g->w);
+    src.header.h = static_cast<uint32_t>(g->h);
+    src.header.stride = static_cast<uint32_t>(g->w);
+    src.data = g->alpha;
+    src.data_size = static_cast<uint32_t>(g->w * g->h);
+
+    lv_draw_image_dsc_t d;
+    lv_draw_image_dsc_init(&d);
+    d.src = &src;
+    const uint16_t c = g->rgb565;
+    d.recolor = lv_color_make(static_cast<uint8_t>(((c >> 11) & 0x1F) * 255 / 31),
+                              static_cast<uint8_t>(((c >> 5) & 0x3F) * 255 / 63),
+                              static_cast<uint8_t>((c & 0x1F) * 255 / 31));
+    d.recolor_opa = LV_OPA_COVER;
+    lv_draw_image(layer, &d, &pos);
+  }
+}
+
 bool renderBackground() {
   const BgKey key{viewNm(), s.metric, s.coast, s.homeLat, s.homeLon};
   if (key == s_bgKey) return false;
@@ -958,6 +1001,7 @@ bool renderBackground() {
   lv_layer_t layer;
   lv_canvas_init_layer(s_bgCanvas, &layer);
   const int cx = kScope / 2, cy = kScope / 2;
+  drawGlyphs(&layer, cx, cy);
 
   lv_draw_arc_dsc_t ring;
   lv_draw_arc_dsc_init(&ring);
@@ -1815,6 +1859,7 @@ void updateClock() {
 
 void tick(lv_timer_t*) {
   bool homeDirty, groundChanged, sweep, metric, coast, busy;
+  uint32_t glyphGen;
   {
     std::lock_guard<std::mutex> g(s_inMutex);
     s.net = s_inNet;
@@ -1835,6 +1880,7 @@ void tick(lv_timer_t*) {
       s.radiusNm = s_inRadius;
     }
     busy = s_inBusy;
+    glyphGen = s_inGlyphGen;
     groundChanged = s.ground != s_inGround;
     s.ground = s_inGround;
     coast = s_inCoast;
@@ -1889,6 +1935,10 @@ void tick(lv_timer_t*) {
     updateTrails();
     rebuildList();
     if (!s.selected.empty()) refreshDetail();
+  }
+  if (glyphGen != s_glyphGen) {
+    s_glyphGen = glyphGen;
+    s_bgKey = BgKey{};  // a landmark set changed: rebuild the background
   }
   updateScope();  // every tick, as aircraft are carried on between polls
   updateStatus();
@@ -2204,6 +2254,11 @@ void setNet(Net net, const std::string& message) {
 void setBusy(bool busy) {
   std::lock_guard<std::mutex> g(s_inMutex);
   s_inBusy = busy;
+}
+
+void refreshGlyphs() {
+  std::lock_guard<std::mutex> g(s_inMutex);
+  s_inGlyphGen = glyphs::generation();
 }
 
 }  // namespace ui

@@ -419,8 +419,15 @@ extern "C" void app_main(void) {
     // drops to init and then sits there for ever - measured as 57 s of silence
     // with no retry and no address. Ask again, no faster than the AP's comeback
     // time, until it takes or the offline restart gives up.
+    // Only while the station is not associated: esp_wifi_connect() from a
+    // connected station tears the association down and starts again, and asking
+    // every two seconds meant DHCP never had time to finish. The radio's own view
+    // is the only honest test - net is still Connecting between association and
+    // the address, which is exactly when the nudge must keep quiet.
+    wifi_ap_record_t ap = {};
+    const bool associated = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
     static TickType_t lastKick = 0;
-    if (net == ui::Net::Connecting && !WiFiManager::portalActive() &&
+    if (net == ui::Net::Connecting && !associated && !WiFiManager::portalActive() &&
         tick - lastKick > pdMS_TO_TICKS(2000)) {
       lastKick = tick;
       esp_wifi_connect();

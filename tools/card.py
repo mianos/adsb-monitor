@@ -103,8 +103,14 @@ def convert(md: str) -> str:
                     out.append(f"</{in_list}>")
                 out.append("<ol>")
                 in_list = "ol"
-            out.append(f"<li>{inline(m.group(2))}</li>")
+            text = m.group(2)
             i += 1
+            # A wrapped item continues on an indented line; joining it keeps the
+            # numbering one list instead of restarting it at 1.
+            while i < len(lines) and lines[i].startswith((" ", "\t")) and lines[i].strip():
+                text += " " + lines[i].strip()
+                i += 1
+            out.append(f"<li>{inline(text)}</li>")
             continue
         if line.startswith("- "):
             if in_list != "ul":
@@ -112,8 +118,12 @@ def convert(md: str) -> str:
                     out.append(f"</{in_list}>")
                 out.append("<ul>")
                 in_list = "ul"
-            out.append(f"<li>{inline(line[2:])}</li>")
+            text = line[2:]
             i += 1
+            while i < len(lines) and lines[i].startswith((" ", "\t")) and lines[i].strip():
+                text += " " + lines[i].strip()
+                i += 1
+            out.append(f"<li>{inline(text)}</li>")
             continue
         if in_list:
             out.append(f"</{in_list}>")

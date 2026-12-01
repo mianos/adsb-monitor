@@ -1,8 +1,5 @@
 # Setting up your aircraft monitor
 
-*The card that goes in the box. Written for the buyer, not for the operator — the
-runbook is [setup.md](setup.md).*
-
 This monitor shows the aircraft flying around you, live, on a radar screen. Each
 shape is a real plane, in the air now, in the direction it is heading. Tap one to see
 its callsign, height and speed.
@@ -24,9 +21,9 @@ person.*
 
 ## 1. Power it up
 
-Plug in the power supply and give it a moment. The screen lights up and says
-**Connecting to Wi-Fi…**, then **Wi-Fi setup: join "adsb-setup"**. That is it telling
-you it needs a network.
+Plug in the power supply and give it a moment. The screen lights up, says
+**Starting…** for a second, then **Wi-Fi setup: join "adsb-setup"**. That is it
+telling you it needs a network.
 
 Use the supply that came with it. A laptop's USB port is not always enough — the
 screen can flicker or the monitor can restart if it is starved of power.
@@ -71,8 +68,8 @@ screen, and you can remove them or put your own in their place.
 On the settings page, under **Landmarks**, remove a row with **Remove** and press
 **Save landmarks**. To add one, drop an SVG or PNG into that box and drag it to the
 right spot on the little map; the map is the same coastline and range rings the
-screen draws, so the harbour is where the harbour is. They are 24 pixels, so keep
-the drawing simple — a silhouette reads, fine detail does not.
+screen draws, so the harbour is where the harbour is. They are small, 24 pixels
+across, so keep the drawing simple — a silhouette reads, fine detail does not.
 
 ## 5. That's it
 
@@ -102,13 +99,14 @@ way down.
 | **Can't join Wi-Fi: wrong password** | Same: **Reset Wi-Fi** twice and re-enter it. |
 | **Wi-Fi setup: join "adsb-setup"** | It is waiting for you. Join that network and the page opens. |
 | **Fetching** and nothing appears | It is on your Wi-Fi but cannot reach the aircraft data. Check the internet is working; it can take a minute after a restart. |
-| **0 in the air** | Nobody is flying within 50 nm, which happens at quiet times. If it stays at 0 for hours, the location may be wrong — see below. |
+| **0 in the air** | Nobody is flying within 50 nm, which happens at quiet times. If it stays at 0 for hours, check the latitude and longitude on the settings page. |
 | The coastline is somewhere else | Check the latitude and longitude on the settings page. The monitor fetches a coastline for whatever is in those two boxes, so a typo puts the coast in the wrong place. |
 
 ## Two small things worth knowing
 
-It uses about 10 MB of internet an hour, continuously. If your connection is metered,
-that is worth knowing before you leave it running for a month.
+It uses a couple of megabytes an hour, continuously, more when the sky is busy. If
+your connection is metered, that is worth knowing before you leave it running for a
+month.
 
 If you move house, change the latitude and longitude on the settings page and the
 monitor fetches the coastline for the new place by itself. It takes a minute the

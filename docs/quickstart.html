@@ -21,7 +21,6 @@ a { color: #1d4ed8; text-decoration: none; }
 .foot { font-size: 8.5pt; color: #666; }
 </style></head><body>
 <h1>Setting up your aircraft monitor</h1>
-<p class="lead"><em>The card that goes in the box. Written for the buyer, not for the operator — the runbook is <a href="setup.md">setup.md</a>.</em></p>
 <p>This monitor shows the aircraft flying around you, live, on a radar screen. Each shape is a real plane, in the air now, in the direction it is heading. Tap one to see its callsign, height and speed.</p>
 <p>It needs two things: power, and your Wi-Fi.</p>
 <h2>If it came from someone else</h2>
@@ -33,16 +32,13 @@ a { color: #1d4ed8; text-decoration: none; }
 </ol>
 <p><em>Sending it on? Do this before you unplug it and it arrives ready for the next person.</em></p>
 <h2>1. Power it up</h2>
-<p>Plug in the power supply and give it a moment. The screen lights up and says <strong>Connecting to Wi-Fi…</strong>, then <strong>Wi-Fi setup: join "adsb-setup"</strong>. That is it telling you it needs a network.</p>
+<p>Plug in the power supply and give it a moment. The screen lights up, says <strong>Starting…</strong> for a second, then <strong>Wi-Fi setup: join "adsb-setup"</strong>. That is it telling you it needs a network.</p>
 <p>Use the supply that came with it. A laptop's USB port is not always enough — the screen can flicker or the monitor can restart if it is starved of power.</p>
 <h2>2. Put it on your Wi-Fi</h2>
 <p>On your phone:</p>
 <ol>
 <li>Open <strong>Settings → Wi-Fi</strong> and join the network called <strong>adsb-setup</strong>.</li>
-<li>The setup page opens by itself. (If it doesn't, open a browser and go to</li>
-</ol>
-<p><code>192.168.4.1</code>.)</p>
-<ol>
+<li>The setup page opens by itself. (If it doesn't, open a browser and go to <code>192.168.4.1</code>.)</li>
 <li>Pick your home network from the list, type its password, and press <strong>Save</strong>.</li>
 <li>Your phone will drop back to your normal network. That's expected.</li>
 </ol>
@@ -53,15 +49,12 @@ a { color: #1d4ed8; text-decoration: none; }
 <p>The settings page is at <strong>http://adsb.local</strong> from a phone or laptop on the same network, or at the IP address the screen showed. The gear menu keeps both under <strong>Web page</strong>, so you can always find it again.</p>
 <h2>4. The little symbols</h2>
 <p>The amber symbols are landmarks — an airport, a bridge, an opera house, a block of towers. They are set for Sydney: if you are somewhere else they simply stay off the screen, and you can remove them or put your own in their place.</p>
-<p>On the settings page, under <strong>Landmarks</strong>, remove a row with <strong>Remove</strong> and press <strong>Save landmarks</strong>. To add one, drop an SVG or PNG into that box and drag it to the right spot on the little map; the map is the same coastline and range rings the screen draws, so the harbour is where the harbour is. They are 24 pixels, so keep the drawing simple — a silhouette reads, fine detail does not.</p>
+<p>On the settings page, under <strong>Landmarks</strong>, remove a row with <strong>Remove</strong> and press <strong>Save landmarks</strong>. To add one, drop an SVG or PNG into that box and drag it to the right spot on the little map; the map is the same coastline and range rings the screen draws, so the harbour is where the harbour is. They are small, 24 pixels across, so keep the drawing simple — a silhouette reads, fine detail does not.</p>
 <h2>5. That's it</h2>
 <p>The screen fills with the aircraft near you. The line above the gear tells you how many are in the air and how many seconds ago it last checked.</p>
 <ul>
 <li><strong>The rings</strong> are distance from you: 5, 10, 25 and 50 nautical miles.</li>
-<li><strong>The green line</strong> is the coast around you. It is made for the latitude and</li>
-</ul>
-<p>longitude on the settings page, so it follows the monitor when you move it.</p>
-<ul>
+<li><strong>The green line</strong> is the coast around you. It is made for the latitude and longitude on the settings page, so it follows the monitor when you move it.</li>
 <li><strong>Tap an aircraft</strong> for its callsign, altitude and speed. Tap empty space to clear.</li>
 <li><strong>The + and −</strong> step the range in and out.</li>
 </ul>
@@ -75,11 +68,11 @@ a { color: #1d4ed8; text-decoration: none; }
 <tr><td><strong>Can't join Wi-Fi: wrong password</strong></td><td>Same: <strong>Reset Wi-Fi</strong> twice and re-enter it.</td></tr>
 <tr><td><strong>Wi-Fi setup: join "adsb-setup"</strong></td><td>It is waiting for you. Join that network and the page opens.</td></tr>
 <tr><td><strong>Fetching</strong> and nothing appears</td><td>It is on your Wi-Fi but cannot reach the aircraft data. Check the internet is working; it can take a minute after a restart.</td></tr>
-<tr><td><strong>0 in the air</strong></td><td>Nobody is flying within 50 nm, which happens at quiet times. If it stays at 0 for hours, the location may be wrong — see below.</td></tr>
+<tr><td><strong>0 in the air</strong></td><td>Nobody is flying within 50 nm, which happens at quiet times. If it stays at 0 for hours, check the latitude and longitude on the settings page.</td></tr>
 <tr><td>The coastline is somewhere else</td><td>Check the latitude and longitude on the settings page. The monitor fetches a coastline for whatever is in those two boxes, so a typo puts the coast in the wrong place.</td></tr>
 </tbody></table>
 <h2>Two small things worth knowing</h2>
-<p>It uses about 10 MB of internet an hour, continuously. If your connection is metered, that is worth knowing before you leave it running for a month.</p>
+<p>It uses a couple of megabytes an hour, continuously, more when the sky is busy. If your connection is metered, that is worth knowing before you leave it running for a month.</p>
 <p>If you move house, change the latitude and longitude on the settings page and the monitor fetches the coastline for the new place by itself. It takes a minute the first time — the coast is being cut to order at the other end — and the old map stays on screen until the new one is ready. If it cannot reach the map service it keeps the old one and tries again at the next restart; nothing else changes. The landmarks stay where they were put, so you will want to replace them too.</p>
 <hr>
 <p><em>Coastline data © OpenStreetMap contributors, available under the Open Database Licence. Landmark symbols from <a href="https://game-icons.net">game-icons.net</a>, CC BY 3.0.</em></p>

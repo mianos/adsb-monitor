@@ -32,6 +32,10 @@ void onSweepChosen(void (*cb)(bool on));
 // own settings view, which is the only way to change it without the web page.
 void setBrightness(int percent);
 void onBrightnessChosen(void (*cb)(int percent));
+// Clear the stored network from the panel itself: the 7" boards have no BOOT key
+// to hold, and the alternative is finding the web page on a phone the customer
+// may no longer have paired. The UI asks for a second tap before calling this.
+void onResetChosen(void (*cb)());
 // Metric (m, km, km/h) or aviation units (ft, nm, kt); the "units" setting.
 void setUnits(bool metric);
 void onUnitsChosen(void (*cb)(bool metric));

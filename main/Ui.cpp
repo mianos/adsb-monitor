@@ -221,6 +221,9 @@ lv_obj_t* s_coastBtn;
 lv_obj_t* s_brightLabel;
 int s_brightness = 80;
 void (*s_brightChosen)(int) = nullptr;
+void (*s_resetChosen)() = nullptr;
+lv_obj_t* s_resetBtn = nullptr;
+int64_t s_resetArmedAtUs = 0;  // 0 when the button is not armed
 lv_obj_t* s_list;
 lv_obj_t* s_header;
 Row s_rows[kMaxRows];
@@ -1581,6 +1584,22 @@ void applyUnits(bool metric) {
   if (renderBackground()) lv_obj_invalidate(s_scope);  // the ring labels
 }
 
+// Two taps: the first arms the button and says so, the second wipes the network
+// and restarts. A single tap would be too easy to hit while reaching for Done.
+void onResetClicked(lv_event_t*) {
+  lv_obj_t* label = lv_obj_get_child(s_resetBtn, 0);
+  if (s_resetArmedAtUs == 0) {
+    s_resetArmedAtUs = esp_timer_get_time();
+    lv_obj_add_state(s_resetBtn, LV_STATE_CHECKED);
+    lv_label_set_text(label, "Tap again to reset Wi-Fi");
+    return;
+  }
+  s_resetArmedAtUs = 0;
+  lv_obj_remove_state(s_resetBtn, LV_STATE_CHECKED);
+  lv_label_set_text(label, "Reset Wi-Fi");
+  if (s_resetChosen != nullptr) s_resetChosen();
+}
+
 void onMetricClicked(lv_event_t*) {
   const bool metric = !s.metric;
   setUnits(metric);
@@ -1842,6 +1861,11 @@ void tick(lv_timer_t*) {
     rebuildList();
     refreshDetail();
   }
+  if (s_resetBtn != nullptr && s_resetArmedAtUs != 0 && esp_timer_get_time() - s_resetArmedAtUs > 4000000) {
+    s_resetArmedAtUs = 0;
+    lv_obj_remove_state(s_resetBtn, LV_STATE_CHECKED);
+    lv_label_set_text(lv_obj_get_child(s_resetBtn, 0), "Reset Wi-Fi");
+  }
   s.error = feed::lastError();
   const uint32_t gen = feed::generation();
   const int64_t now = esp_timer_get_time();
@@ -2057,6 +2081,15 @@ void init(double homeLat, double homeLon, int radiusNm) {
 #endif
   lv_obj_t* done = button(s_config, "Done", &lv_font_montserrat_14, 0, kInnerW - 8, onConfigClicked, 0);
   lv_obj_align(done, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+  // Forgetting the network is the only way back in when the router changes, and
+  // the 7" boards have no BOOT key to hold, so it lives here. The 4" keeps the
+  // key and has no room for the row. Disarmed on its own after four seconds so a
+  // stray tap cannot leave it primed.
+  if (!board::kHasBootKey) {
+    s_resetBtn = button(s_config, "Reset Wi-Fi", &lv_font_montserrat_14, 0, kInnerW - 8, onResetClicked, 0);
+    lv_obj_align(s_resetBtn, LV_ALIGN_BOTTOM_LEFT, 0, -(kButtonH + 6));
+    lv_obj_set_style_bg_color(s_resetBtn, kRing, LV_STATE_CHECKED);
+  }
 
   lv_obj_t* controls = plainBox(panel);
   lv_obj_set_pos(controls, kInset, kInset + kListH);
@@ -2136,6 +2169,8 @@ void setBrightness(int percent) {
 }
 
 void onBrightnessChosen(void (*cb)(int percent)) { s_brightChosen = cb; }
+
+void onResetChosen(void (*cb)()) { s_resetChosen = cb; }
 
 void setCoast(bool on) {
   std::lock_guard<std::mutex> g(s_inMutex);

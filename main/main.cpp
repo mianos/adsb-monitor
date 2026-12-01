@@ -293,6 +293,13 @@ extern "C" void app_main(void) {
   if (!coast::matches(feedCfg.lat, feedCfg.lon)) requestMap();
 
   static WiFiManager wifi(nvs, onIpEvent, nullptr, false, board::kWifiPortal);
+  // Clearing the network restarts the board into its setup portal, which is where
+  // a customer who changed router needs to be. It lives behind a second tap on the
+  // panel's settings view, because these boards have no BOOT key to hold.
+  ui::onResetChosen([] {
+    ESP_LOGW(TAG, "Wi-Fi reset from the panel");
+    wifi.clear();  // erases the stored network, prepares the display, restarts
+  });
 #if CONFIG_ADSB_BOARD_WAVESHARE_P4_7B
   // A board that came from other firmware may still say it is provisioned, in
   // which case the SmartConfig path never runs and the credentials are never

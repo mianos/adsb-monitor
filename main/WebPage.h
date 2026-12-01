@@ -407,11 +407,29 @@ lmap.addEventListener('pointermove',e=>{
 lmap.addEventListener('pointerup',()=>{if(lDrag>=0){lDrag=-1;renderList();}});
 lmap.addEventListener('pointercancel',()=>{lDrag=-1;});
 
-document.getElementById('lfile').addEventListener('change',e=>{
+/* An SVG without width and height gets a 300x150 box from the browser and the
+   glyph comes out squashed. Give it the viewBox's own numbers first. */
+async function loadGlyphFile(file){
+  if(!(file.type==='image/svg+xml'||/\.svg$/i.test(file.name)))return file;
+  let txt=await file.text();
+  if(!/\bwidth\s*=/.test(txt)||!/\bheight\s*=/.test(txt)){
+    const m=txt.match(/viewBox\s*=\s*["']([^"']+)["']/);
+    if(m){
+      const p=m[1].trim().split(/[\s,]+/).map(Number);
+      if(p.length===4&&p[2]>0&&p[3]>0){
+        txt=txt.replace(/<svg\b/i,'<svg width="'+p[2]+'" height="'+p[3]+'"');
+      }
+    }
+  }
+  return new File([txt],file.name,{type:'image/svg+xml'});
+}
+
+document.getElementById('lfile').addEventListener('change',async e=>{
   const files=[...e.target.files];
   if(!files.length)return;
   lstEl.textContent='';
-  files.forEach(file=>{
+  for(const original of files){
+    const file=await loadGlyphFile(original);
     const img=new Image();
     img.onload=()=>{
       const m=maskFromImage(img);
@@ -426,7 +444,7 @@ document.getElementById('lfile').addEventListener('change',e=>{
     };
     img.onerror=()=>{lstEl.textContent='Could not read '+file.name;};
     img.src=URL.createObjectURL(file);
-  });
+  }
   e.target.value='';
 });
 

@@ -231,6 +231,8 @@ int s_brightness = 80;
 void (*s_brightChosen)(int) = nullptr;
 void (*s_resetChosen)() = nullptr;
 lv_obj_t* s_resetBtn = nullptr;
+lv_obj_t* s_webHost = nullptr;
+lv_obj_t* s_webIp = nullptr;
 int64_t s_resetArmedAtUs = 0;  // 0 when the button is not armed
 lv_obj_t* s_list;
 lv_obj_t* s_header;

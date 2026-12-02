@@ -48,7 +48,8 @@ bytes; the last byte of an odd row has a zero low nibble.
 
 Limits: **24 glyphs, 8192 bytes** including the 12-byte slot header
 (`Glyphs.cpp` refuses to store more; the page refuses to pack more). At 32 px a
-glyph is 512 bytes, so sixteen fit; at 48 px it is 1152 and seven do. A wider,
+glyph is 512 bytes, so sixteen fit; at 48 px it is 1152 and seven do. At 16 px it
+is 128, so the twenty-four glyph limit is reached with 3 KB to spare. A wider,
 flatter icon costs less.
 
 ## 2. Why it lives in flash
@@ -96,11 +97,11 @@ Uploads are rasterised in the browser, not on the panel:
 - if any pixel is less than opaque the file is treated as ink-on-transparent and
   the alpha channel is the mask; otherwise the mask is darkness, which is what a
   black glyph on a white sheet needs;
-- the ink is cropped to its bounding box and box-filtered down to 48 px on its
-  long side, then quantised to 4 bits.
+- the ink is cropped to its bounding box and box-filtered down to the size
+  chosen on the page, on its long side, then quantised to 4 bits.
 
-The size is chosen at upload — 24, 32, 40 or 48 px, with 24 the default — and the
-mask is authored at exactly that size, so the panel draws it 1:1: no resampling between the browser and
+The size is chosen at upload, on a slider between 12 and 48 px with 24 the
+default, and the mask is authored at exactly that size, so the panel draws it 1:1: no resampling between the browser and
 the glass. (The first cut authored everything at 48 and the panel averaged it down
 to 32, which is a 2/3 blur on every glyph; that is why they looked soft.) On a
 smaller board the mask is scaled by its `kPx / 32`, so the 4" panel draws a 48 px

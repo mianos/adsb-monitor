@@ -63,8 +63,9 @@ td,th{text-align:left;padding:.25rem .4rem;border-bottom:1px solid #eee}
 <canvas id="lmap" width="420" height="420"></canvas>
 <p id="lmapnote" style="margin:.5rem 0 .2rem;font-size:.85rem;color:#666">Click the map to place the selected landmark; drag one to move it.</p>
 <label>Colour for new landmarks <input id="lcolour" type="color" value="#f2b134" style="width:3rem;padding:0;height:2.1rem"></label>
-<label>Size for new landmarks <select id="lsize"><option value="24" selected>Small, 24 px</option><option value="32">Standard, 32 px</option><option value="40">Large, 40 px</option><option value="48">Largest, 48 px</option></select>
-<small>The panel draws it at this size, untouched. Bigger carries more detail and covers more radar: 8 KB holds sixteen at 32 px and seven at 48. On the 4" panel they are about half.</small></label>
+<label>Size for new landmarks: <output id="lsizeo">24</output> px
+<input id="lsize" type="range" min="12" max="48" step="2" value="24">
+<small>Drawn at this size, untouched: 12 px is a speck at arm's length, 24 reads as a town, 48 covers a harbour. Bigger carries more detail and takes more of the 8 KB — sixteen fit at 32 px, seven at 48, and all twenty-four at 16. On the 4" panel they come out at about half.</small></label>
 <label>Add from an SVG or PNG
 <input id="lfile" type="file" accept=".svg,image/svg+xml,.png,image/png" multiple>
 <small>One landmark per file. The ink is cropped and scaled; black on transparent works best, and so does a white glyph on a transparent background.</small></label>
@@ -134,6 +135,8 @@ const lmap=document.getElementById('lmap'),lctx=lmap.getContext('2d');
 const llist=document.getElementById('llist'),lstEl=document.getElementById('lst');
 const LW=lmap.width,LH=lmap.height,LCX=LW/2,LCY=LH/2,LR=Math.round(LW/2-14);
 const L={glyphs:[],sel:-1,home:null,range:25,coast:null,kpx:32};
+const lsize=document.getElementById('lsize'),lsizeo=document.getElementById('lsizeo');
+lsize.oninput=()=>{lsizeo.textContent=lsize.value;};
 const NM_PER_DEG_LAT=60;
 
 const LCRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1);t[n]=c>>>0;}return t;})();

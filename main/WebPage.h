@@ -280,9 +280,13 @@ function maskFromImage(img,target){
     const sy0=by0+Math.floor(y*bh/h),sy1=by0+Math.max(1,Math.floor((y+1)*bh/h));
     for(let xx=0;xx<w;xx++){
       const sx0=bx0+Math.floor(xx*bw/w),sx1=bx0+Math.max(1,Math.floor((xx+1)*bw/w));
-      let sum=0,n=0;
-      for(let sy=sy0;sy<sy1;sy++)for(let sx=sx0;sx<sx1;sx++){sum+=ink[sy*S+sx];n++;}
-      mask[y*w+xx]=Math.max(0,Math.min(15,Math.round(n?sum/n*15:0)));
+      let sum=0,n=0,peak=0;
+      for(let sy=sy0;sy<sy1;sy++)for(let sx=sx0;sx<sx1;sx++){const v=ink[sy*S+sx];sum+=v;n++;if(v>peak)peak=v;}
+      // A one-pixel stroke in a four-pixel cell averages to a quarter, so a small
+      // glyph came out as a faint smudge. Weighting the cell's peak keeps the
+      // stroke: filled areas are unchanged, thin ones survive the shrink.
+      const mean=n?sum/n:0;
+      mask[y*w+xx]=Math.max(0,Math.min(15,Math.round(Math.max(mean,0.85*peak)*15)));
     }
   }
   return {w:w,h:h,mask:mask};

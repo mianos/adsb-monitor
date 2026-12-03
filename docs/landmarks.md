@@ -98,7 +98,10 @@ Uploads are rasterised in the browser, not on the panel:
   the alpha channel is the mask; otherwise the mask is darkness, which is what a
   black glyph on a white sheet needs;
 - the ink is cropped to its bounding box and box-filtered down to the size
-  chosen on the page, on its long side, then quantised to 4 bits.
+  chosen on the page, on its long side, then quantised to 4 bits. Each output
+  pixel takes the larger of the cell's average and 85% of its peak, so a
+  one-pixel stroke does not fade to a quarter of its value when a glyph is
+  made small; filled shapes are unaffected.
 
 The size is chosen at upload, on a slider between 12 and 48 px with 24 the
 default, and the mask is authored at exactly that size, so the panel draws it 1:1: no resampling between the browser and

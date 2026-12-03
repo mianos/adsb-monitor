@@ -126,7 +126,12 @@ fetch('/healthz').then(r=>r.json()).then(h=>{hlt=h;if(h.glyph_px)L.kpx=h.glyph_p
 function loadAircraft(){fetch('/aircraft').then(r=>r.json()).then(d=>{
  const tb=document.getElementById('ac');tb.replaceChildren();
  for(const a of d.aircraft){const tr=document.createElement('tr');
-  for(const v of[a.flight||a.hex,a.type,a.alt_ft??'',a.dist_nm,a.bearing]){const td=document.createElement('td');td.textContent=v;tr.appendChild(td);}
+  // The feed carries the distance as a float and the row printed
+  // 2.0999999046325684: one decimal for the distance, whole numbers for the
+  // rest. A non-number ("ground") is passed through as it came.
+  const f1=v=>Number.isFinite(v)?v.toFixed(1):(v??'');
+  const r0=v=>Number.isFinite(v)?String(Math.round(v)):(v??'');
+  for(const v of[a.flight||a.hex,a.type,r0(a.alt_ft),f1(a.dist_nm),r0(a.bearing)]){const td=document.createElement('td');td.textContent=v;tr.appendChild(td);}
   tb.appendChild(tr);}}).catch(()=>{});}
 loadAircraft();setInterval(loadAircraft,10000);
 

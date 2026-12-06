@@ -294,7 +294,11 @@ extern "C" void app_main(void) {
   xTaskCreate(mapTask, "coast_map", 8192, nullptr, 3, &s_mapTask);
   if (!coast::matches(feedCfg.lat, feedCfg.lon)) requestMap();
 
-  static WiFiManager wifi(nvs, onIpEvent, nullptr, false, board::kWifiPortal);
+  // The board straps its boot pin to a display line, so the display has to be
+  // parked before any restart the Wi-Fi manager performs.
+  WiFiManager::setPrepareReboot(adsb_prepare_reboot);
+  static WiFiManager wifi(nvs, onIpEvent, nullptr, false, board::kWifiPortal,
+                          "adsb-setup");
   // Clearing the network restarts the board into its setup portal, which is where
   // a customer who changed router needs to be. It lives behind a second tap on the
   // panel's settings view, because these boards have no BOOT key to hold.

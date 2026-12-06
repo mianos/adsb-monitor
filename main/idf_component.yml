@@ -43,9 +43,9 @@ dependencies:
   wifimanager:
     git: git@github.com:mianos/mianesp.git
     path: components/wifimanager
-    # ap-portal: the setup access point, the reconnect fallback and the
-    # credentials the portal keeps in NVS. Merge to main when the fleet takes it.
-    version: ap-portal
+    # main carries both mechanisms; this board turns the portal on and names it
+    # adsb-setup in app_main.
+    version: main
   webserver:
     git: git@github.com:mianos/mianesp.git
     path: components/webserver

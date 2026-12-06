@@ -102,7 +102,7 @@ constexpr gpio_num_t kTouchInt = GPIO_NUM_17;
 
 constexpr gpio_num_t kBootKey = GPIO_NUM_0;
 constexpr bool kHasBootKey = true;
-constexpr bool kWifiPortal = false;
+constexpr bool kWifiPortal = true;
 
 // Panel is 320x480 portrait; the UI runs landscape.
 constexpr int kPanelW = 320;

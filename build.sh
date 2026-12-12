@@ -9,11 +9,18 @@
 # the serial node with PORT=...; both are guessed if unset.
 set -e
 set -o pipefail
-export IDF_PATH=${IDF_PATH:-$HOME/esp-idf}
-if [ ! -f "$IDF_PATH/export.sh" ]; then
-    echo "build.sh: no ESP-IDF at $IDF_PATH; set IDF_PATH=/path/to/esp-idf" >&2
+# No ESP-IDF on the Mac: builds run on esp-builder (~/walocal/AGENTS.md).
+# Prefer the release/6.0 tree there; an explicit IDF_PATH overrides.
+if [ -z "${IDF_PATH:-}" ]; then
+    for c in /home/esp/esp-idf-6.0 "$HOME/esp-idf" "$HOME/.espressif/v6.0.3/esp-idf"; do
+        if [ -f "$c/export.sh" ]; then IDF_PATH=$c; break; fi
+    done
+fi
+if [ -z "${IDF_PATH:-}" ] || [ ! -f "$IDF_PATH/export.sh" ]; then
+    echo "build.sh: no ESP-IDF found; on the Mac run ~/walocal/esp.sh $(basename "$PWD")" >&2
     exit 1
 fi
+export IDF_PATH
 . "$IDF_PATH/export.sh" >/dev/null 2>&1
 cd "$(dirname "$0")"
 

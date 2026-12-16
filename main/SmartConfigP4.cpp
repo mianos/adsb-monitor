@@ -36,8 +36,10 @@ void smartconfig_p4_seed() {
     return;
   }
   wifi_config_t cfg = {};
-  std::strncpy(reinterpret_cast<char*>(cfg.sta.ssid), CONFIG_ADSB_WIFI_SSID, sizeof cfg.sta.ssid);
-  std::strncpy(reinterpret_cast<char*>(cfg.sta.password), CONFIG_ADSB_WIFI_PASSWORD, sizeof cfg.sta.password);
+  std::strncpy(reinterpret_cast<char*>(cfg.sta.ssid), CONFIG_ADSB_WIFI_SSID,
+               sizeof cfg.sta.ssid - 1);
+  std::strncpy(reinterpret_cast<char*>(cfg.sta.password), CONFIG_ADSB_WIFI_PASSWORD,
+               sizeof cfg.sta.password - 1);
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
   ESP_LOGI(TAG, "seeded credentials for \"%s\"", CONFIG_ADSB_WIFI_SSID);
 }

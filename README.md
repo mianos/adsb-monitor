@@ -308,7 +308,7 @@ curl -X POST -d '{"provider":"local"}' http://adsb.mianos.com/config
 
 ## Building
 
-ESP-IDF v6.0. `./build.sh` builds the firmware for the 4" board, `./build.sh flash`
+ESP-IDF v6.1.1. `./build.sh` builds the firmware for the 4" board, `./build.sh flash`
 builds and flashes it over USB, and `./build.sh monitor` also shows the log.
 `BOARD=ws7b ./build.sh` builds it for the Waveshare ESP32-S3 Touch 7B and
 `BOARD=p4 ./build.sh` for the ESP32-P4 one; each keeps its own build directory and

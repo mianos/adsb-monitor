@@ -8,10 +8,12 @@
 
 #include "Board.h"
 #include "CoastRuntime.h"
+#include "Ctl.h"
 #include "Display.h"
 #include "Feed.h"
 #include "Glyphs.h"
 #include "LogBuffer.h"
+#include "MqttClient.h"
 #include "Ui.h"
 #include "WebPage.h"
 #include "cJSON.h"
@@ -108,6 +110,7 @@ esp_err_t WebApi::start() {
       {.uri = "/glyphs.bin", .method = HTTP_GET, .handler = glyphs_get_handler, .user_ctx = this},
       {.uri = "/glyphs.bin", .method = HTTP_POST, .handler = glyphs_post_handler, .user_ctx = this},
       {.uri = "/coast.bin", .method = HTTP_GET, .handler = coast_get_handler, .user_ctx = this},
+      {.uri = "/ctl", .method = HTTP_POST, .handler = ctl_post_handler, .user_ctx = this},
   };
   for (const httpd_uri_t& uri : routes) {
     r = httpd_register_uri_handler(server, &uri);
@@ -460,4 +463,35 @@ esp_err_t WebApi::reboot_post_handler(httpd_req_t* req) {
   ESP_LOGW(TAG, "restart requested over HTTP");
   restartSoon();
   return r;
+}
+
+// Interim blinds/lights control menu. Publishes the same commands the bedroom
+// panel uses: the office light (Tasmota), the zigbridge desk light, and the
+// zigbridge blinds (momentary up/stop/down). The client is built in app_main; if
+// it is not up yet the command is refused rather than silently dropped.
+esp_err_t WebApi::ctl_post_handler(httpd_req_t* req) {
+  char query[48] = {};
+  httpd_req_get_url_query_str(req, query, sizeof query);
+  const std::string q(query);
+  std::string cmd;
+  const std::string key = "cmd=";
+  const size_t pos = q.find(key);
+  if (pos != std::string::npos) {
+    cmd = q.substr(pos + key.size());
+    const size_t amp = cmd.find('&');
+    if (amp != std::string::npos) cmd = cmd.substr(0, amp);
+  }
+
+  // Command -> MQTT mapping lives in Ctl.cpp so the on-panel control menu and
+  // this endpoint publish byte-identical payloads.
+  switch (ctlPublish(cmd)) {
+    case CtlStatus::kUnknownCmd: return sendJsonError(req, 400, "unknown cmd");
+    case CtlStatus::kMqttNotReady: return sendJsonError(req, 503, "mqtt not ready");
+    case CtlStatus::kOk: break;
+  }
+
+  JsonWrapper resp;
+  resp.AddItem("ok", true);
+  resp.AddItem("cmd", cmd);
+  return send_json(req, resp);
 }

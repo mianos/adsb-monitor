@@ -39,6 +39,7 @@ class WebApi : public WifiWebServer {
   static esp_err_t reboot_post_handler(httpd_req_t* req);
   static esp_err_t screenshot_get_handler(httpd_req_t* req);
   static esp_err_t brightness_post_handler(httpd_req_t* req);
+  static esp_err_t ctl_post_handler(httpd_req_t* req);
 
   Settings& settings_;
 };

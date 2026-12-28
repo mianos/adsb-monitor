@@ -63,3 +63,10 @@ dependencies:
     git: git@github.com:mianos/mianesp.git
     path: components/settingsbase
     version: main
+
+  # MQTT client for the interim blinds/lights control menu (WebApi /ctl). Pulls
+  # espressif/mqtt and espressif/cjson in with it.
+  mqttwrapper:
+    git: git@github.com:mianos/mianesp.git
+    path: components/mqttwrapper
+    version: main

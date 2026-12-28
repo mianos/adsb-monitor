@@ -19,6 +19,7 @@
 #include "Display.h"
 #include "Feed.h"
 #include "LogBuffer.h"
+#include "MqttClient.h"
 #include "NvsStorageManager.h"
 #include "Settings.h"
 #if CONFIG_ADSB_BOARD_WAVESHARE_P4_7B
@@ -43,6 +44,10 @@
 #include "nvs_flash.h"
 #include "sdkconfig.h"
 #include "WifiManager.h"
+
+// MQTT client for the interim blinds/lights control menu. Defined here (external
+// linkage) so WebApi.cpp can reach it; set once in app_main, used by /ctl.
+MqttClient* g_mqttCtl = nullptr;
 
 namespace {
 
@@ -327,6 +332,20 @@ extern "C" void app_main(void) {
     wifi.configSetHostName(host);
   }
   ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, onWifiEvent, nullptr));
+
+  // Interim blinds/lights control menu: talk to the same broker the bedroom panel
+  // uses. It is anonymous, so no credentials. esp-mqtt reconnects by itself and the
+  // wrapper queues publishes until the link is up, so starting it before Wi-Fi is
+  // associated is fine.
+  static std::string ctlBroker = "mqtt://mqtt2.mianos.com:1883";
+  static esp_mqtt_client_config_t ctlMcfg = {};
+  ctlMcfg.broker.address.uri = ctlBroker.c_str();
+  ctlMcfg.credentials.client_id = "adsb-ctl";
+  ctlMcfg.session.keepalive = 30;
+  ctlMcfg.buffer.size = 4096;
+  static MqttClient ctlMqtt(ctlMcfg, "adsb-ctl");
+  g_mqttCtl = &ctlMqtt;
+  ctlMqtt.start();
 
   static WifiWebContext webCtx(&wifi);
   static WebApi web(&webCtx, settings);

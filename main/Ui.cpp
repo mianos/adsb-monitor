@@ -19,6 +19,7 @@
 #include "Board.h"
 #include "CoastData.h"
 #include "CoastRuntime.h"
+#include "Ctl.h"
 #include "Display.h"
 #include "Feed.h"
 #include "Geo.h"
@@ -214,12 +215,18 @@ lv_obj_t* s_scope;
 lv_obj_t* s_scopeMsg;
 lv_obj_t* s_clock;
 lv_obj_t* s_status;
-lv_obj_t* s_link;
 lv_obj_t* s_range;
 lv_obj_t* s_rangeOut;
 lv_obj_t* s_rangeIn;
 lv_obj_t* s_configBtn;
+lv_obj_t* s_controls;
+bool s_ctrlOpen = false;
+lv_obj_t* s_officeLbl;
+lv_obj_t* s_deskLbl;
+bool s_officeOn = false;
+bool s_deskOn = false;
 lv_obj_t* s_config;
+lv_obj_t* s_controlsBox;
 constexpr Ground kGroundModes[] = {Ground::Group, Ground::Show, Ground::Hide};
 constexpr const char* kGroundNames[] = {"Group", "Show each", "Hide"};
 lv_obj_t* s_groundOpts[3];
@@ -1302,6 +1309,9 @@ void setHidden(lv_obj_t* o, bool hidden) {
 void showView() {
   const bool detail = !s.configOpen && !s.selected.empty();
   setHidden(s_config, !s.configOpen);
+  // The controls box (clock + Blinds&lights + range row) sits at the top of the
+  // panel; hide it while config is open so it does not cover the config screen.
+  setHidden(s_controlsBox, s.configOpen);
   setHidden(s_detail, !detail);
   setHidden(s_list, s.configOpen || detail);
   // The header belongs to the list, so it goes with it.
@@ -1699,6 +1709,23 @@ void onConfigClicked(lv_event_t*) {
   showView();
 }
 
+// Blinds/lights control menu. The command names are shared with the web /ctl
+// endpoint through Ctl.h, so the panel and the web page send identical MQTT
+// payloads. Indices here must match the order of kCtlCmds.
+constexpr const char* kCtlCmds[] = {"light_on", "light_off", "desk_on",
+                                    "desk_off", "blind_up", "blind_stop", "blind_down"};
+
+void onControlsClicked(lv_event_t*) {
+  s_ctrlOpen = !s_ctrlOpen;
+  setHidden(s_controls, !s_ctrlOpen);
+  if (s_ctrlOpen) lv_obj_move_foreground(s_controls);  // sit above the radar
+}
+
+void onCtlCmdClicked(lv_event_t* e) {
+  const int idx = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+  ctlPublish(kCtlCmds[idx]);  // fire-and-forget; the menu stays open
+}
+
 void updateTrails() {
   HexMap<PsVector<Point>> next;
   for (const Aircraft& a : s.snap->aircraft) {
@@ -1818,39 +1845,6 @@ void updateStatus() {
   setTextColor(s_status, s.error.empty() || s.snap->fetchedUs == 0 ? kDim : kEmergency);
 }
 
-// Provider, request time, HTTP status if not 200 and any rate-limit headers the
-// provider sends; then the hour's average in the air and how many different
-// aircraft flew (both since boot, if that's sooner).
-void updateLink() {
-  const feed::Status st = feed::status();
-  std::string text = feed::provider();
-  char part[32];
-  if (st.fetchMs >= 0) {
-    snprintf(part, sizeof part, "  %.1fs", st.fetchMs / 1000.0f);
-    text += part;
-  }
-  if (st.httpStatus != 0 && st.httpStatus != 200) {
-    snprintf(part, sizeof part, "  HTTP %d", st.httpStatus);
-    text += part;
-  }
-  if (st.rateRemaining >= 0) {
-    snprintf(part, sizeof part, "  %d left", st.rateRemaining);
-    text += part;
-  }
-  if (st.retryAfterS > 0) {
-    snprintf(part, sizeof part, "  wait %ds", st.retryAfterS);
-    text += part;
-  }
-  if (s_sampleCount > 0) {
-    const int sum = std::accumulate(s_samples, s_samples + s_sampleCount, 0);
-    snprintf(part, sizeof part, "\nAvg %d  Flights 1h %d", (sum + s_sampleCount / 2) / s_sampleCount, s_seenCount);
-  } else {
-    snprintf(part, sizeof part, "\nFlights 1h %d", s_seenCount);
-  }
-  text += part;
-  if (text != lv_label_get_text(s_link)) lv_label_set_text(s_link, text.c_str());
-}
-
 void updateClock() {
   time_t t = time(nullptr);
   struct tm tm;
@@ -1962,7 +1956,6 @@ void tick(lv_timer_t*) {
   }
   updateScope();  // every tick, as aircraft are carried on between polls
   updateStatus();
-  updateLink();
   updateClock();
 }
 
@@ -1998,6 +1991,71 @@ lv_obj_t* button(lv_obj_t* parent, const char* text, const lv_font_t* font, int 
   lv_obj_set_style_text_color(l, kText, 0);
   lv_obj_center(l);
   return b;
+}
+
+// Office/desk lights are toggles that display their state, so the menu shows
+// status instead of separate on/off buttons.
+void onToggleClicked(lv_event_t* e) {
+  const int which = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+  if (which == 0) {
+    s_officeOn = !s_officeOn;
+    ctlPublish(s_officeOn ? "light_on" : "light_off");
+    lv_label_set_text(s_officeLbl, s_officeOn ? "Office ON" : "Office OFF");
+  } else {
+    s_deskOn = !s_deskOn;
+    ctlPublish(s_deskOn ? "desk_on" : "desk_off");
+    lv_label_set_text(s_deskLbl, s_deskOn ? "Desk ON" : "Desk OFF");
+  }
+}
+
+// Full-screen blinds/lights control menu. Created hidden on the active screen;
+// the opener button in the right-hand panel toggles it. It covers the radar and
+// panel while open, but both keep updating underneath, so closing shows a live
+// view. Every button publishes through ctlPublish(), the same path the web /ctl
+// endpoint uses, so the payloads are identical.
+void buildControlsMenu(lv_obj_t* screen) {
+  s_controls = plainBox(screen);
+  // Confine the menu to the portrait window so the buttons read as one tidy
+  // column instead of being sliced across the circular and rectangular cutouts.
+  constexpr int kRectX = 330;
+  constexpr int kRectW = 104;
+  lv_obj_set_pos(s_controls, kRectX, 0);
+  lv_obj_set_size(s_controls, kRectW, board::kHeight);
+  lv_obj_set_style_bg_color(s_controls, kBg, 0);
+  lv_obj_set_style_bg_opa(s_controls, LV_OPA_COVER, 0);
+  lv_obj_remove_flag(s_controls, LV_OBJ_FLAG_SCROLLABLE);
+  // Clickable so taps land here instead of falling through to the radar.
+  lv_obj_add_flag(s_controls, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN));
+
+  const lv_font_t* const btnFont = &lv_font_montserrat_16;
+  lv_obj_t* title = lv_label_create(s_controls);
+  lv_obj_set_style_text_font(title, btnFont, 0);
+  lv_obj_set_style_text_color(title, kText, 0);
+  lv_label_set_text(title, "Lights");
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 4);
+
+  int y = 28;
+  lv_obj_t* office = button(s_controls, "Office", btnFont, 0, kRectW - 8, onToggleClicked, 0, 34);
+  lv_obj_align(office, LV_ALIGN_TOP_LEFT, 4, y);
+  y += 36;
+  s_officeLbl = lv_obj_get_child(office, 0);
+  lv_label_set_text(s_officeLbl, "Office OFF");
+  lv_obj_t* desk = button(s_controls, "Desk", btnFont, 0, kRectW - 8, onToggleClicked, 1, 34);
+  lv_obj_align(desk, LV_ALIGN_TOP_LEFT, 4, y);
+  y += 36;
+  s_deskLbl = lv_obj_get_child(desk, 0);
+  lv_label_set_text(s_deskLbl, "Desk OFF");
+  lv_obj_t* blindUp = button(s_controls, "Blind Up", btnFont, 0, kRectW - 8, onCtlCmdClicked, 4, 34);
+  lv_obj_align(blindUp, LV_ALIGN_TOP_LEFT, 4, y);
+  y += 36;
+  lv_obj_t* blindStop = button(s_controls, "Blind Stop", btnFont, 0, kRectW - 8, onCtlCmdClicked, 5, 34);
+  lv_obj_align(blindStop, LV_ALIGN_TOP_LEFT, 4, y);
+  y += 36;
+  lv_obj_t* blindDown = button(s_controls, "Blind Down", btnFont, 0, kRectW - 8, onCtlCmdClicked, 6, 34);
+  lv_obj_align(blindDown, LV_ALIGN_TOP_LEFT, 4, y);
+  y += 36;
+  lv_obj_t* back = button(s_controls, "Back", btnFont, 0, kRectW - 8, onControlsClicked, 0, 34);
+  lv_obj_align(back, LV_ALIGN_TOP_LEFT, 4, y);
 }
 
 }  // namespace
@@ -2056,8 +2114,11 @@ void init(double homeLat, double homeLon, int radiusNm) {
   lv_obj_remove_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
 
   s_list = plainBox(panel);
-  lv_obj_set_pos(s_list, kInset, kListY);
-  lv_obj_set_size(s_list, kInnerW, kListBodyH);
+  // The case's portrait window only shows the top of the panel, so the controls
+  // box sits above the list and the list is trimmed to end at the window's edge
+  // instead of running down under the plastic.
+  lv_obj_set_pos(s_list, kInset, kListY + kControlsH + 4);
+  lv_obj_set_size(s_list, kInnerW, kListBodyH - kControlsH - 4);
   lv_obj_set_style_bg_color(s_list, kPanelBg, 0);
   lv_obj_set_flex_flow(s_list, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(s_list, 0, 0);
@@ -2183,13 +2244,14 @@ void init(double homeLat, double homeLon, int radiusNm) {
   }
 
   lv_obj_t* controls = plainBox(panel);
-  lv_obj_set_pos(controls, kInset, kInset + kListH);
+  lv_obj_set_pos(controls, kInset, kInset);
   lv_obj_set_size(controls, kInnerW, kControlsH);
   lv_obj_set_style_bg_opa(controls, LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_side(controls, LV_BORDER_SIDE_TOP, 0);
   lv_obj_set_style_border_color(controls, kDivider, 0);
   lv_obj_set_style_border_width(controls, 1, 0);
   lv_obj_remove_flag(controls, LV_OBJ_FLAG_SCROLLABLE);
+  s_controlsBox = controls;
 
   s_clock = lv_label_create(controls);
   lv_obj_set_style_text_font(s_clock, &lv_font_montserrat_20, 0);
@@ -2206,13 +2268,11 @@ void init(double homeLat, double homeLon, int radiusNm) {
   lv_label_set_text(s_status, "");
   lv_obj_align(s_status, LV_ALIGN_TOP_RIGHT, -2, 2);
 
-  s_link = lv_label_create(controls);
-  lv_obj_set_size(s_link, kInnerW - 4, 2 * lv_font_get_line_height(&lv_font_montserrat_12));
-  lv_label_set_long_mode(s_link, LV_LABEL_LONG_DOT);
-  lv_obj_set_style_text_font(s_link, &lv_font_montserrat_12, 0);
-  lv_obj_set_style_text_color(s_link, kDim, 0);
-  lv_label_set_text(s_link, "");
-  lv_obj_align(s_link, LV_ALIGN_TOP_LEFT, 2, 34);
+  // Blinds & lights: opens the full-screen control menu. Sits above the
+  // [-] range [+] [settings] row so it is always reachable.
+  lv_obj_t* controlsBtn =
+      button(controls, "Blinds & lights", &lv_font_montserrat_14, 0, kInnerW, onControlsClicked, 0, 28);
+  lv_obj_align(controlsBtn, LV_ALIGN_TOP_LEFT, 0, 36);
 
   // [-] range [+] [settings]; "+" steps to a tighter range, as on a map.
   constexpr int kStepW = 35, kRangeW = 50, kConfigW = kInnerW - 2 * kStepW - kRangeW - 2;
@@ -2230,6 +2290,10 @@ void init(double homeLat, double homeLon, int radiusNm) {
   lv_obj_align(s_range, LV_ALIGN_BOTTOM_LEFT, kStepW, -12);
   updateRange();
   updateGroundButtons();
+
+  // The full-screen blinds/lights menu is built last so it sits on top of the
+  // radar and panel; it starts hidden and is toggled by the opener button.
+  buildControlsMenu(screen);
 
   lv_timer_create(tick, 250, nullptr);
   lv_timer_create(sweepTick, kSweepFrameMs, nullptr);

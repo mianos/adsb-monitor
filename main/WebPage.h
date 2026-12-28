@@ -21,6 +21,8 @@ input[type=range]::-moz-range-thumb{width:1.3rem;height:1.3rem;border-radius:50%
 #bl{font-weight:600;color:#2563eb}
 small{color:#777}
 button{padding:.6rem 1.4rem;font-size:1rem;border:0;border-radius:4px;background:#2563eb;color:#fff;cursor:pointer}
+#ctlbtns{display:flex;flex-wrap:wrap;gap:.35rem}
+#ctlbtns button{padding:.5rem 1rem;font-size:.95rem}
 #status{margin-left:.8rem}
 textarea{font:.8rem/1.4 ui-monospace,Menlo,monospace;min-height:12rem}
 table{width:100%;border-collapse:collapse;font-size:.85rem;background:#fff}
@@ -38,6 +40,18 @@ td,th{text-align:left;padding:.25rem .4rem;border-bottom:1px solid #eee}
 </style></head><body>
 <h1>ADS-B monitor</h1>
 <div id="info">&nbsp;</div>
+<fieldset id="ctlbox"><legend>Blinds &amp; lights</legend>
+<div id="ctlbtns">
+<button type="button" data-cmd="light_on">Light on</button>
+<button type="button" data-cmd="light_off">Light off</button>
+<button type="button" data-cmd="desk_on">Desk on</button>
+<button type="button" data-cmd="desk_off">Desk off</button>
+<button type="button" data-cmd="blind_up">&#9650; Up</button>
+<button type="button" data-cmd="blind_stop">&#9632; Stop</button>
+<button type="button" data-cmd="blind_down">&#9660; Down</button>
+</div>
+<p><small id="ctlst">&nbsp;</small></p>
+</fieldset>
 <form id="f">
 <fieldset><legend>Device</legend>
 <label>Hostname<input name="hostname" required pattern="[A-Za-z0-9]([A-Za-z0-9-]{0,30}[A-Za-z0-9])?">
@@ -555,4 +569,18 @@ document.getElementById('up').addEventListener('click',()=>{
  out.textContent='Uploading...';
  x.send(file);
 });
+// Interim blinds/lights control menu: POST /ctl?cmd=... publishes over MQTT.
+(function(){
+  const box=document.getElementById('ctlbox'); if(!box)return;
+  const cs=document.getElementById('ctlst');
+  box.querySelectorAll('button[data-cmd]').forEach(b=>b.addEventListener('click',async()=>{
+    cs.textContent='sending...';
+    try{
+      const r=await fetch('/ctl?cmd='+encodeURIComponent(b.dataset.cmd),{method:'POST'});
+      const j=await r.json();
+      cs.textContent=j.ok?('sent: '+b.textContent.trim()):('failed: '+(j.error||('HTTP '+r.status)));
+    }catch(e){cs.textContent='failed: '+e;}
+    setTimeout(()=>{cs.textContent='';},5000);
+  }));
+})();
 </script></body></html>)HTML";

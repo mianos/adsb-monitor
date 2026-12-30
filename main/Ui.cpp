@@ -2017,8 +2017,8 @@ void buildControlsMenu(lv_obj_t* screen) {
   s_controls = plainBox(screen);
   // Confine the menu to the portrait window so the buttons read as one tidy
   // column instead of being sliced across the circular and rectangular cutouts.
-  constexpr int kRectX = 330;
-  constexpr int kRectW = 104;
+  constexpr int kRectX = 320;
+  constexpr int kRectW = 146;
   lv_obj_set_pos(s_controls, kRectX, 0);
   lv_obj_set_size(s_controls, kRectW, board::kHeight);
   lv_obj_set_style_bg_color(s_controls, kBg, 0);
@@ -2034,27 +2034,27 @@ void buildControlsMenu(lv_obj_t* screen) {
   lv_label_set_text(title, "Lights");
   lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 4);
 
-  int y = 28;
-  lv_obj_t* office = button(s_controls, "Office", btnFont, 0, kRectW - 8, onToggleClicked, 0, 34);
+  int y = 30;
+  lv_obj_t* office = button(s_controls, "Office", btnFont, 0, kRectW - 8, onToggleClicked, 0, 40);
   lv_obj_align(office, LV_ALIGN_TOP_LEFT, 4, y);
-  y += 36;
+  y += 44;
   s_officeLbl = lv_obj_get_child(office, 0);
   lv_label_set_text(s_officeLbl, "Office OFF");
-  lv_obj_t* desk = button(s_controls, "Desk", btnFont, 0, kRectW - 8, onToggleClicked, 1, 34);
+  lv_obj_t* desk = button(s_controls, "Desk", btnFont, 0, kRectW - 8, onToggleClicked, 1, 40);
   lv_obj_align(desk, LV_ALIGN_TOP_LEFT, 4, y);
-  y += 36;
+  y += 44;
   s_deskLbl = lv_obj_get_child(desk, 0);
   lv_label_set_text(s_deskLbl, "Desk OFF");
-  lv_obj_t* blindUp = button(s_controls, "Blind Up", btnFont, 0, kRectW - 8, onCtlCmdClicked, 4, 34);
+  lv_obj_t* blindUp = button(s_controls, "Blind Up", btnFont, 0, kRectW - 8, onCtlCmdClicked, 4, 40);
   lv_obj_align(blindUp, LV_ALIGN_TOP_LEFT, 4, y);
-  y += 36;
-  lv_obj_t* blindStop = button(s_controls, "Blind Stop", btnFont, 0, kRectW - 8, onCtlCmdClicked, 5, 34);
+  y += 44;
+  lv_obj_t* blindStop = button(s_controls, "Blind Stop", btnFont, 0, kRectW - 8, onCtlCmdClicked, 5, 40);
   lv_obj_align(blindStop, LV_ALIGN_TOP_LEFT, 4, y);
-  y += 36;
-  lv_obj_t* blindDown = button(s_controls, "Blind Down", btnFont, 0, kRectW - 8, onCtlCmdClicked, 6, 34);
+  y += 44;
+  lv_obj_t* blindDown = button(s_controls, "Blind Down", btnFont, 0, kRectW - 8, onCtlCmdClicked, 6, 40);
   lv_obj_align(blindDown, LV_ALIGN_TOP_LEFT, 4, y);
-  y += 36;
-  lv_obj_t* back = button(s_controls, "Back", btnFont, 0, kRectW - 8, onControlsClicked, 0, 34);
+  y += 44;
+  lv_obj_t* back = button(s_controls, "Back", btnFont, 0, kRectW - 8, onControlsClicked, 0, 40);
   lv_obj_align(back, LV_ALIGN_TOP_LEFT, 4, y);
 }
 
